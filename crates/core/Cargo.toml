@@ -1,0 +1,17 @@
+[package]
+name = "realgame-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "realplayer"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+realgame-types = { path = "../types" }
+realgame-demux = { path = "../demux" }
+realgame-videodec = { path = "../videodec" }
+realgame-audiodec = { path = "../audiodec" }
+realgame-ffmpeg = { path = "../ffmpeg" }
+realgame-torrent = { path = "../torrent" }

@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="generator" content="Docutils 0.20.1: https://docutils.sourceforge.io/" />
+<title>libtorrent</title>
+<meta name="description" content="A feature complete BitTorrent protocol implementation as a C++ library">
+<meta name=viewport content="width=device-width, initial-scale=1">
+<meta property="og:image" content="img/logo-color.png" />
+<meta property="og:site_name" content="libtorrent" />
+<link rel="stylesheet" href="style.css" type="text/css" />
+</head>
+<body>
+<div class="document">
+    <div id="container">
+    <a href="index.html">
+    <img src="img/logo-color-text.png" alt="libtorrent logo"/>
+    </a>
+    <div>
+
+<table class="docinfo" frame="void" rules="none">
+<col class="docinfo-name" />
+<col class="docinfo-content" />
+<tbody valign="top">
+<tr><th class="docinfo-name">Version:</th>
+<td>2.1.2</td></tr>
+</tbody>
+</table>
+<p><a class="reference external" href="reference.html">home</a></p>
+<div class="contents topic" id="table-of-contents">
+<p class="topic-title">Table of contents</p>
+<ul class="simple">
+<li><a class="reference internal" href="#open-file-state" id="toc-entry-1">open_file_state</a></li>
+<li><a class="reference internal" href="#disk-interface" id="toc-entry-2">disk_interface</a><ul>
+<li><a class="reference internal" href="#new-torrent" id="toc-entry-3">new_torrent()</a></li>
+<li><a class="reference internal" href="#remove-torrent" id="toc-entry-4">remove_torrent()</a></li>
+<li><a class="reference internal" href="#async-write-async-read" id="toc-entry-5">async_write() async_read()</a></li>
+<li><a class="reference internal" href="#async-hash" id="toc-entry-6">async_hash()</a></li>
+<li><a class="reference internal" href="#async-hash2" id="toc-entry-7">async_hash2()</a></li>
+<li><a class="reference internal" href="#async-move-storage" id="toc-entry-8">async_move_storage()</a></li>
+<li><a class="reference internal" href="#async-release-files" id="toc-entry-9">async_release_files()</a></li>
+<li><a class="reference internal" href="#async-check-files" id="toc-entry-10">async_check_files()</a></li>
+<li><a class="reference internal" href="#async-stop-torrent" id="toc-entry-11">async_stop_torrent()</a></li>
+<li><a class="reference internal" href="#async-rename-file" id="toc-entry-12">async_rename_file()</a></li>
+<li><a class="reference internal" href="#async-delete-files" id="toc-entry-13">async_delete_files()</a></li>
+<li><a class="reference internal" href="#async-set-file-priority" id="toc-entry-14">async_set_file_priority()</a></li>
+<li><a class="reference internal" href="#async-clear-piece" id="toc-entry-15">async_clear_piece()</a></li>
+<li><a class="reference internal" href="#update-stats-counters" id="toc-entry-16">update_stats_counters()</a></li>
+<li><a class="reference internal" href="#get-status" id="toc-entry-17">get_status()</a></li>
+<li><a class="reference internal" href="#abort" id="toc-entry-18">abort()</a></li>
+<li><a class="reference internal" href="#submit-jobs" id="toc-entry-19">submit_jobs()</a></li>
+<li><a class="reference internal" href="#settings-updated" id="toc-entry-20">settings_updated()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#storage-holder" id="toc-entry-21">storage_holder</a><ul>
+<li><a class="reference internal" href="#storage-holder-1" id="toc-entry-22">storage_holder()</a></li>
+<li><a class="reference internal" href="#reset" id="toc-entry-23">reset()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#settings-interface" id="toc-entry-24">settings_interface</a><ul>
+<li><a class="reference internal" href="#set-bool-set-str-set-int" id="toc-entry-25">set_bool() set_str() set_int()</a></li>
+<li><a class="reference internal" href="#has-val" id="toc-entry-26">has_val()</a></li>
+<li><a class="reference internal" href="#get-str-get-int-get-bool" id="toc-entry-27">get_str() get_int() get_bool()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#disk-observer" id="toc-entry-28">disk_observer</a><ul>
+<li><a class="reference internal" href="#on-disk" id="toc-entry-29">on_disk()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#buffer-allocator-interface" id="toc-entry-30">buffer_allocator_interface</a><ul>
+<li><a class="reference internal" href="#free-disk-buffer-free-multiple-buffers" id="toc-entry-31">free_disk_buffer() free_multiple_buffers()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#disk-buffer-holder" id="toc-entry-32">disk_buffer_holder</a><ul>
+<li><a class="reference internal" href="#disk-buffer-holder-1" id="toc-entry-33">disk_buffer_holder()</a></li>
+<li><a class="reference internal" href="#disk-buffer-holder-2" id="toc-entry-34">disk_buffer_holder()</a></li>
+<li><a class="reference internal" href="#disk-buffer-holder-3" id="toc-entry-35">~disk_buffer_holder()</a></li>
+<li><a class="reference internal" href="#data" id="toc-entry-36">data()</a></li>
+<li><a class="reference internal" href="#reset-1" id="toc-entry-37">reset()</a></li>
+<li><a class="reference internal" href="#swap" id="toc-entry-38">swap()</a></li>
+<li><a class="reference internal" href="#is-mutable" id="toc-entry-39">is_mutable()</a></li>
+<li><a class="reference internal" href="#bool" id="toc-entry-40">bool()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#disk-buffer-ref" id="toc-entry-41">disk_buffer_ref</a><ul>
+<li><a class="reference internal" href="#disk-buffer-ref-1" id="toc-entry-42">disk_buffer_ref()</a></li>
+<li><a class="reference internal" href="#bool-data" id="toc-entry-43">bool() data()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#bulk-free-buffer" id="toc-entry-44">bulk_free_buffer</a><ul>
+<li><a class="reference internal" href="#bulk-free-buffer-1" id="toc-entry-45">bulk_free_buffer()</a></li>
+<li><a class="reference internal" href="#add-bulk-free-buffer" id="toc-entry-46">add() ~bulk_free_buffer()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#status-t" id="toc-entry-47">status_t</a></li>
+<li><a class="reference internal" href="#file-open-mode-t" id="toc-entry-48">file_open_mode_t</a></li>
+</ul>
+</div>
+<p>You have some control over <a class="reference external" href="reference-Session.html#session">session</a> configuration through the session::apply_settings()
+member function. To change one or more configuration options, create a <a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a>
+object and fill it with the settings to be set and pass it in to session::apply_settings().</p>
+<p>The <a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a> object is a collection of settings updates that are applied
+to the <a class="reference external" href="reference-Session.html#session">session</a> when passed to session::apply_settings(). It's empty when
+constructed.</p>
+<p>You have control over proxy and authorization settings and also the user-agent
+that will be sent to the tracker. The user-agent will also be used to identify the
+client with other peers.</p>
+<p>Each configuration option is named with an enum value inside the
+<a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a> class. These are the available settings:</p>
+<a name="open_file_state"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+open_file_state&labels=documentation&body=Documentation+under+heading+%22class+open_file_state%22+could+be+improved">report issue</a>]</span><div class="section" id="open-file-state">
+<h1>open_file_state</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_interface.hpp">libtorrent/disk_interface.hpp</a>&quot;</p>
+<p>this contains information about a file that's currently open by the
+libtorrent disk I/O subsystem. It's associated with a single torrent.</p>
+<pre class="literal-block">
+struct open_file_state
+{
+   file_index_t file_index;
+   file_open_mode_t open_mode;
+   time_point last_use;
+};
+</pre>
+<a name="file_index"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:open_file_state%3A%3A%5Bfile_index%5D&labels=documentation&body=Documentation+under+heading+%22open_file_state%3A%3A%5Bfile_index%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>file_index</dt>
+<dd>the index of the file this <a class="reference external" href="reference-Bencoding.html#entry">entry</a> refers to into the <tt class="docutils literal">file_storage</tt>
+file list of this torrent. This starts indexing at 0.</dd>
+</dl>
+<a name="open_mode"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:open_file_state%3A%3A%5Bopen_mode%5D&labels=documentation&body=Documentation+under+heading+%22open_file_state%3A%3A%5Bopen_mode%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>open_mode</dt>
+<dd><p class="first"><tt class="docutils literal">open_mode</tt> is a bitmask of the file flags this file is currently
+opened with. For possible flags, see <a class="reference external" href="reference-Custom_Storage.html#file_open_mode_t">file_open_mode_t</a>.</p>
+<p class="last">Note that the read/write mode is not a bitmask. The two least significant bits are used
+to represent the read/write mode. Those bits can be masked out using the <tt class="docutils literal">rw_mask</tt> constant.</p>
+</dd>
+</dl>
+<a name="last_use"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:open_file_state%3A%3A%5Blast_use%5D&labels=documentation&body=Documentation+under+heading+%22open_file_state%3A%3A%5Blast_use%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>last_use</dt>
+<dd>a (high precision) timestamp of when the file was last used.</dd>
+</dl>
+<a name="disk_interface"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+disk_interface&labels=documentation&body=Documentation+under+heading+%22class+disk_interface%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="disk-interface">
+<h1>disk_interface</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_interface.hpp">libtorrent/disk_interface.hpp</a>&quot;</p>
+<p>The <a class="reference external" href="reference-Custom_Storage.html#disk_interface">disk_interface</a> is the customization point for disk I/O in libtorrent.
+implement this interface and provide a factory function to the <a class="reference external" href="reference-Session.html#session">session</a> constructor
+use custom disk I/O. All functions on the disk subsystem (implementing
+<a class="reference external" href="reference-Custom_Storage.html#disk_interface">disk_interface</a>) are called from within libtorrent's network thread. For
+disk I/O to be performed in a separate thread, the disk subsystem has to
+manage that itself.</p>
+<p>Although the functions are called <tt class="docutils literal">async_*</tt>, they do not technically
+<em>have</em> to be asynchronous, but they support being asynchronous, by
+expecting the result passed back into a callback. The callbacks must be
+posted back onto the network thread via the io_context object passed into
+the constructor. The callbacks will be run in the network thread.</p>
+<pre class="literal-block">
+struct disk_interface
+{
+   virtual storage_holder <strong>new_torrent</strong> (storage_params const&amp; p
+      , std::shared_ptr&lt;void&gt; const&amp; torrent) = 0;
+   virtual void <strong>remove_torrent</strong> (storage_index_t) = 0;
+   virtual bool <strong>async_write</strong> (storage_index_t storage, peer_request const&amp; r
+      , char const* buf, std::shared_ptr&lt;disk_observer&gt; o
+      , std::function&lt;void(storage_error const&amp;)&gt; handler
+      , disk_job_flags_t flags = {}) = 0;
+   virtual void <strong>async_read</strong> (storage_index_t storage, peer_request const&amp; r
+      , std::function&lt;void(disk_buffer_holder, storage_error const&amp;)&gt; handler
+      , disk_job_flags_t flags = {}) = 0;
+   virtual void <strong>async_hash</strong> (storage_index_t storage, piece_index_t piece, span&lt;sha256_hash&gt; v2
+      , disk_job_flags_t flags
+      , std::function&lt;void(piece_index_t, sha1_hash const&amp;, storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_hash2</strong> (storage_index_t storage, piece_index_t piece, int offset, disk_job_flags_t flags
+      , std::function&lt;void(piece_index_t, sha256_hash const&amp;, storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_move_storage</strong> (storage_index_t storage, std::string p, move_flags_t flags
+      , std::function&lt;void(status_t, std::string const&amp;, storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_release_files</strong> (storage_index_t storage
+      , std::function&lt;void()&gt; handler = std::function&lt;void()&gt;()) = 0;
+   virtual void <strong>async_check_files</strong> (storage_index_t storage
+      , add_torrent_params const* resume_data
+      , aux::vector&lt;std::string, file_index_t&gt; links
+      , std::function&lt;void(status_t, storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_stop_torrent</strong> (storage_index_t storage
+      , std::function&lt;void()&gt; handler = std::function&lt;void()&gt;()) = 0;
+   virtual void <strong>async_rename_file</strong> (storage_index_t storage
+      , file_index_t index, std::string name
+      , std::function&lt;void(std::string const&amp;, file_index_t, storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_delete_files</strong> (storage_index_t storage, remove_flags_t options
+      , std::function&lt;void(storage_error const&amp;)&gt; handler) = 0;
+   virtual void <strong>async_set_file_priority</strong> (storage_index_t storage
+      , aux::vector&lt;download_priority_t, file_index_t&gt; prio
+      , std::function&lt;void(storage_error const&amp;
+      , aux::vector&lt;download_priority_t, file_index_t&gt;)&gt; handler) = 0;
+   virtual void <strong>async_clear_piece</strong> (storage_index_t storage, piece_index_t index
+      , std::function&lt;void(piece_index_t)&gt; handler) = 0;
+   virtual void <strong>update_stats_counters</strong> (counters&amp; c) const = 0;
+   virtual std::vector&lt;open_file_state&gt; <strong>get_status</strong> (storage_index_t) const = 0;
+   virtual void <strong>abort</strong> (bool wait) = 0;
+   virtual void <strong>submit_jobs</strong> () = 0;
+   virtual void <strong>settings_updated</strong> () = 0;
+
+   static inline constexpr disk_job_flags_t <strong>force_copy</strong>  = 0_bit;
+   static inline constexpr disk_job_flags_t <strong>sequential_access</strong>  = 3_bit;
+   static inline constexpr disk_job_flags_t <strong>volatile_read</strong>  = 4_bit;
+   static inline constexpr disk_job_flags_t <strong>v1_hash</strong>  = 5_bit;
+   static constexpr disk_job_flags_t <strong>flush_piece</strong>  = 7_bit;
+};
+</pre>
+<a name="new_torrent()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bnew_torrent%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bnew_torrent%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="new-torrent">
+<h2>new_torrent()</h2>
+<pre class="literal-block">
+virtual storage_holder <strong>new_torrent</strong> (storage_params const&amp; p
+      , std::shared_ptr&lt;void&gt; const&amp; torrent) = 0;
+</pre>
+<p>this is called when a new torrent is added. The shared_ptr can be
+used to hold the internal torrent object alive as long as there are
+outstanding disk operations on the storage.
+The returned <a class="reference external" href="reference-Custom_Storage.html#storage_holder">storage_holder</a> is an owning reference to the underlying
+storage that was just created. It is fundamentally a storage_index_t</p>
+<a name="remove_torrent()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bremove_torrent%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bremove_torrent%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="remove-torrent">
+<h2>remove_torrent()</h2>
+<pre class="literal-block">
+virtual void <strong>remove_torrent</strong> (storage_index_t) = 0;
+</pre>
+<p>remove the storage with the specified index. This is not expected to
+delete any files from disk, just to clean up any resources associated
+with the specified storage.</p>
+<a name="async_write()"></a>
+<a name="async_read()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_write%28%29+async_read%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_write%28%29+async_read%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-write-async-read">
+<h2>async_write() async_read()</h2>
+<pre class="literal-block">
+virtual bool <strong>async_write</strong> (storage_index_t storage, peer_request const&amp; r
+      , char const* buf, std::shared_ptr&lt;disk_observer&gt; o
+      , std::function&lt;void(storage_error const&amp;)&gt; handler
+      , disk_job_flags_t flags = {}) = 0;
+virtual void <strong>async_read</strong> (storage_index_t storage, peer_request const&amp; r
+      , std::function&lt;void(disk_buffer_holder, storage_error const&amp;)&gt; handler
+      , disk_job_flags_t flags = {}) = 0;
+</pre>
+<p>perform a read or write operation from/to the specified storage
+index and the specified request. When the operation completes, call
+handler possibly with a <a class="reference external" href="reference-Custom_Storage.html#disk_buffer_holder">disk_buffer_holder</a>, holding the buffer with
+the result. Flags may be set to affect the read operation. See
+disk_job_flags_t.</p>
+<p>The <a class="reference external" href="reference-Custom_Storage.html#disk_observer">disk_observer</a> is a callback to indicate that
+the store buffer/disk write queue is below the watermark to let peers
+start writing buffers to disk again. When <tt class="docutils literal">async_write()</tt> returns
+<tt class="docutils literal">true</tt>, indicating the write queue is full, the peer will stop
+further writes and wait for the passed-in <tt class="docutils literal">disk_observer</tt> to be
+notified before resuming.</p>
+<p>Note that for <tt class="docutils literal">async_read</tt>, the <a class="reference external" href="reference-Core.html#peer_request">peer_request</a> (<tt class="docutils literal">r</tt>) is not
+necessarily aligned to blocks (but it is most of the time). However,
+all writes (passed to <tt class="docutils literal">async_write</tt>) are guaranteed to be block
+aligned.</p>
+<a name="async_hash()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_hash%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_hash%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-hash">
+<h2>async_hash()</h2>
+<pre class="literal-block">
+virtual void <strong>async_hash</strong> (storage_index_t storage, piece_index_t piece, span&lt;sha256_hash&gt; v2
+      , disk_job_flags_t flags
+      , std::function&lt;void(piece_index_t, sha1_hash const&amp;, storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>Compute hash(es) for the specified piece. Unless the v1_hash flag is
+set (in <tt class="docutils literal">flags</tt>), the SHA-1 hash of the whole piece does not need
+to be computed.</p>
+<p>The <cite>v2</cite> span is optional and can be empty, which means v2 hashes
+should not be computed. If v2 is non-empty it must be at least large
+enough to hold all v2 blocks in the piece, and this function will
+fill in the span with the SHA-256 block hashes of the piece.</p>
+<p>The contents of the <cite>v2</cite> span on <a class="reference external" href="reference-Bencoding.html#entry">entry</a> are not read by the
+implementation; it is treated as output only. Callers may safely
+reuse the same buffer across pieces without clearing it.</p>
+<a name="async_hash2()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_hash2%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_hash2%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-hash2">
+<h2>async_hash2()</h2>
+<pre class="literal-block">
+virtual void <strong>async_hash2</strong> (storage_index_t storage, piece_index_t piece, int offset, disk_job_flags_t flags
+      , std::function&lt;void(piece_index_t, sha256_hash const&amp;, storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>computes the v2 hash (SHA-256) of a single block. The block at
+<tt class="docutils literal">offset</tt> in piece <tt class="docutils literal">piece</tt>.</p>
+<a name="async_move_storage()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_move_storage%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_move_storage%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-move-storage">
+<h2>async_move_storage()</h2>
+<pre class="literal-block">
+virtual void <strong>async_move_storage</strong> (storage_index_t storage, std::string p, move_flags_t flags
+      , std::function&lt;void(status_t, std::string const&amp;, storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>called to request the files for the specified storage/torrent be
+moved to a new location. It is the disk I/O object's responsibility
+to synchronize this with any currently outstanding disk operations to
+the storage. Whether files are replaced at the destination path or
+not is controlled by <tt class="docutils literal">flags</tt> (see <a class="reference external" href="reference-Storage.html#move_flags_t">move_flags_t</a>).</p>
+<a name="async_release_files()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_release_files%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_release_files%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-release-files">
+<h2>async_release_files()</h2>
+<pre class="literal-block">
+virtual void <strong>async_release_files</strong> (storage_index_t storage
+      , std::function&lt;void()&gt; handler = std::function&lt;void()&gt;()) = 0;
+</pre>
+<p>This is called on disk I/O objects to request they close all open
+files for the specified storage/torrent. If file handles are not
+pooled/cached, it can be a no-op. For truly asynchronous disk I/O,
+this should provide at least one point in time when all files are
+closed. It is possible that later asynchronous operations will
+re-open some of the files, by the time this completion handler is
+called, that's fine.</p>
+<a name="async_check_files()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_check_files%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_check_files%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-check-files">
+<h2>async_check_files()</h2>
+<pre class="literal-block">
+virtual void <strong>async_check_files</strong> (storage_index_t storage
+      , add_torrent_params const* resume_data
+      , aux::vector&lt;std::string, file_index_t&gt; links
+      , std::function&lt;void(status_t, storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>this is called when torrents are added to validate their resume data
+against the files on disk. This function is expected to do a few things:</p>
+<p>if <tt class="docutils literal">links</tt> is non-empty, it contains a string for each file in the
+torrent. The string being a path to an existing identical file. The
+default behavior is to create hard links of those files into the
+storage of the new torrent (specified by <tt class="docutils literal">storage</tt>). An empty
+string indicates that there is no known identical file. This is part
+of the &quot;mutable torrent&quot; feature, where files can be reused from
+other torrents.</p>
+<p>The <tt class="docutils literal">resume_data</tt> points the resume data passed in by the client.</p>
+<p>If the <tt class="docutils literal"><span class="pre">resume_data-&gt;flags</span></tt> field has the seed_mode flag set, all
+files/pieces are expected to be on disk already. This should be
+verified. Not just the existence of the file, but also that it has
+the correct size.</p>
+<p>Any file with a piece set in the <tt class="docutils literal"><span class="pre">resume_data-&gt;have_pieces</span></tt> bitmask
+should exist on disk, this should be verified. Pad files and files
+with zero priority may be skipped.</p>
+<a name="async_stop_torrent()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_stop_torrent%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_stop_torrent%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-stop-torrent">
+<h2>async_stop_torrent()</h2>
+<pre class="literal-block">
+virtual void <strong>async_stop_torrent</strong> (storage_index_t storage
+      , std::function&lt;void()&gt; handler = std::function&lt;void()&gt;()) = 0;
+</pre>
+<p>This is called when a torrent is stopped. It gives the disk I/O
+object an opportunity to flush any data to disk that's currently kept
+cached. This function should at least do the same thing as
+<a class="reference external" href="reference-Custom_Storage.html#async_release_files()">async_release_files()</a>.</p>
+<a name="async_rename_file()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_rename_file%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_rename_file%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-rename-file">
+<h2>async_rename_file()</h2>
+<pre class="literal-block">
+virtual void <strong>async_rename_file</strong> (storage_index_t storage
+      , file_index_t index, std::string name
+      , std::function&lt;void(std::string const&amp;, file_index_t, storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>This function is called when the name of a file in the specified
+storage has been requested to be renamed. The disk I/O object is
+responsible for renaming the file without racing with other
+potentially outstanding operations against the file (such as read,
+write, move, etc.).</p>
+<a name="async_delete_files()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_delete_files%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_delete_files%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-delete-files">
+<h2>async_delete_files()</h2>
+<pre class="literal-block">
+virtual void <strong>async_delete_files</strong> (storage_index_t storage, remove_flags_t options
+      , std::function&lt;void(storage_error const&amp;)&gt; handler) = 0;
+</pre>
+<p>This function is called when some file(s) on disk have been requested
+to be removed by the client. <tt class="docutils literal">storage</tt> indicates which torrent is
+referred to. See <a class="reference external" href="reference-Session.html#session_handle">session_handle</a> for <tt class="docutils literal">remove_flags_t</tt> flags
+indicating which files are to be removed.
+e.g. <a class="reference external" href="reference-Session.html#delete_files">session_handle::delete_files</a> - delete all files
+<a class="reference external" href="reference-Session.html#delete_partfile">session_handle::delete_partfile</a> - only delete part file.</p>
+<a name="async_set_file_priority()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_set_file_priority%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_set_file_priority%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-set-file-priority">
+<h2>async_set_file_priority()</h2>
+<pre class="literal-block">
+virtual void <strong>async_set_file_priority</strong> (storage_index_t storage
+      , aux::vector&lt;download_priority_t, file_index_t&gt; prio
+      , std::function&lt;void(storage_error const&amp;
+      , aux::vector&lt;download_priority_t, file_index_t&gt;)&gt; handler) = 0;
+</pre>
+<p>This is called to set the priority of some or all files. Changing the
+priority from or to 0 may involve moving data to and from the
+partfile. The disk I/O object is responsible for correctly
+synchronizing this work to not race with any potentially outstanding
+asynchronous operations affecting these files.</p>
+<p><tt class="docutils literal">prio</tt> is a vector of the file priority for all files. If it's
+shorter than the total number of files in the torrent, they are
+assumed to be set to the default priority.</p>
+<a name="async_clear_piece()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Basync_clear_piece%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Basync_clear_piece%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="async-clear-piece">
+<h2>async_clear_piece()</h2>
+<pre class="literal-block">
+virtual void <strong>async_clear_piece</strong> (storage_index_t storage, piece_index_t index
+      , std::function&lt;void(piece_index_t)&gt; handler) = 0;
+</pre>
+<p>This is called when a piece fails the hash check, to ensure there are
+no outstanding disk operations to the piece before blocks are
+re-requested from peers to overwrite the existing blocks. The disk I/O
+object does not need to perform any action other than synchronize
+with all outstanding disk operations to the specified piece before
+posting the result back.</p>
+<a name="update_stats_counters()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bupdate_stats_counters%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bupdate_stats_counters%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="update-stats-counters">
+<h2>update_stats_counters()</h2>
+<pre class="literal-block">
+virtual void <strong>update_stats_counters</strong> (counters&amp; c) const = 0;
+</pre>
+<p><a class="reference external" href="reference-Custom_Storage.html#update_stats_counters()">update_stats_counters()</a> is called to give the disk storage an
+opportunity to update gauges in the <tt class="docutils literal">c</tt> stats <a class="reference external" href="reference-Stats.html#counters">counters</a>, that aren't
+updated continuously as operations are performed. This is called
+before a snapshot of the <a class="reference external" href="reference-Stats.html#counters">counters</a> are passed to the client.</p>
+<a name="get_status()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bget_status%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bget_status%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="get-status">
+<h2>get_status()</h2>
+<pre class="literal-block">
+virtual std::vector&lt;open_file_state&gt; <strong>get_status</strong> (storage_index_t) const = 0;
+</pre>
+<p>Return a list of all the files that are currently open for the
+specified storage/torrent. This is is just used for the client to
+query the currently open files, and which modes those files are open
+in.</p>
+<a name="abort()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Babort%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Babort%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="abort">
+<h2>abort()</h2>
+<pre class="literal-block">
+virtual void <strong>abort</strong> (bool wait) = 0;
+</pre>
+<p>this is called when the <a class="reference external" href="reference-Session.html#session">session</a> is starting to shut down. The disk
+I/O object is expected to flush any outstanding write jobs, cancel
+hash jobs and initiate tearing down of any internal threads. If
+<tt class="docutils literal">wait</tt> is true, this should be asynchronous. i.e. this call should
+not return until all threads have stopped and all jobs have either
+been aborted or completed and the disk I/O object is ready to be
+destructed.</p>
+<a name="submit_jobs()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bsubmit_jobs%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bsubmit_jobs%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="submit-jobs">
+<h2>submit_jobs()</h2>
+<pre class="literal-block">
+virtual void <strong>submit_jobs</strong> () = 0;
+</pre>
+<p>This will be called after a batch of disk jobs has been issues (via
+the <tt class="docutils literal">async_*</tt> ). It gives the disk I/O object an opportunity to
+notify any potential condition variables to wake up the disk
+thread(s). The <tt class="docutils literal">async_*</tt> calls can of course also notify condition
+variables, but doing it in this call allows for batching jobs, by
+issuing the notification once for a collection of jobs.</p>
+<a name="settings_updated()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bsettings_updated%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bsettings_updated%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="settings-updated">
+<h2>settings_updated()</h2>
+<pre class="literal-block">
+virtual void <strong>settings_updated</strong> () = 0;
+</pre>
+<p>This is called to notify the disk I/O object that the settings have
+been updated. In the disk io constructor, a <a class="reference external" href="reference-Custom_Storage.html#settings_interface">settings_interface</a>
+reference is passed in. Whenever these settings are updated, this
+function is called to allow the disk I/O object to react to any
+changed settings relevant to its operations.</p>
+<a name="force_copy"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bforce_copy%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bforce_copy%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>force_copy</dt>
+<dd>force making a copy of the cached block, rather than getting a
+reference to a block already in the cache. This is used the block is
+expected to be overwritten very soon, by <a class="reference external" href="reference-Custom_Storage.html#async_write()">async_write()</a>, and we need
+access to the previous content.</dd>
+</dl>
+<a name="sequential_access"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bsequential_access%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bsequential_access%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>sequential_access</dt>
+<dd>hint that there may be more disk operations with sequential access to
+the file</dd>
+</dl>
+<a name="volatile_read"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bvolatile_read%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bvolatile_read%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>volatile_read</dt>
+<dd>don't keep the read block in cache. This is a hint that this block is
+unlikely to be read again anytime soon, and caching it would be
+wasteful.</dd>
+</dl>
+<a name="v1_hash"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bv1_hash%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bv1_hash%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>v1_hash</dt>
+<dd>compute a v1 piece hash. This is only used by the <a class="reference external" href="reference-Custom_Storage.html#async_hash()">async_hash()</a> call.
+If this flag is not set in the <a class="reference external" href="reference-Custom_Storage.html#async_hash()">async_hash()</a> call, the SHA-1 piece
+hash does not need to be computed.</dd>
+</dl>
+<a name="flush_piece"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_interface%3A%3A%5Bflush_piece%5D&labels=documentation&body=Documentation+under+heading+%22disk_interface%3A%3A%5Bflush_piece%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>flush_piece</dt>
+<dd>this flag instructs a hash job that we just completed this piece, and
+it should be flushed to disk</dd>
+</dl>
+<a name="storage_holder"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+storage_holder&labels=documentation&body=Documentation+under+heading+%22class+storage_holder%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="storage-holder">
+<h1>storage_holder</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_interface.hpp">libtorrent/disk_interface.hpp</a>&quot;</p>
+<p>a unique, owning, reference to the storage of a torrent in a disk io
+subsystem (class that implements <a class="reference external" href="reference-Custom_Storage.html#disk_interface">disk_interface</a>). This is held by the
+internal libtorrent torrent object to tie the storage object allocated
+for a torrent to the lifetime of the internal torrent object. When a
+torrent is removed from the <a class="reference external" href="reference-Session.html#session">session</a>, this holder is destructed and will
+inform the disk object.</p>
+<pre class="literal-block">
+struct storage_holder
+{
+   <strong>storage_holder</strong> (storage_index_t idx, disk_interface&amp; disk_io);
+   <strong>storage_holder</strong> () = default;
+   <strong>~storage_holder</strong> ();
+   explicit operator <strong>bool</strong> () const;
+   operator <strong>storage_index_t</strong> () const;
+   void <strong>reset</strong> ();
+   <strong>storage_holder</strong> (storage_holder const&amp;) = delete;
+   storage_holder&amp; <strong>operator=</strong> (storage_holder const&amp;) = delete;
+   <strong>storage_holder</strong> (storage_holder&amp;&amp; rhs) noexcept;
+   storage_holder&amp; <strong>operator=</strong> (storage_holder&amp;&amp; rhs) noexcept;
+};
+</pre>
+<a name="storage_holder()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:storage_holder%3A%3A%5Bstorage_holder%28%29%5D&labels=documentation&body=Documentation+under+heading+%22storage_holder%3A%3A%5Bstorage_holder%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="storage-holder-1">
+<h2>storage_holder()</h2>
+<pre class="literal-block">
+<strong>storage_holder</strong> (storage_index_t idx, disk_interface&amp; disk_io);
+</pre>
+<p>constructs a storage holder, for storage <tt class="docutils literal">idx</tt> held at disk
+interface <tt class="docutils literal">disk_io</tt>. When the holder is destructed or reset,
+<tt class="docutils literal">disk_io</tt> will be notified that the storage can be removed.</p>
+<a name="reset()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:storage_holder%3A%3A%5Breset%28%29%5D&labels=documentation&body=Documentation+under+heading+%22storage_holder%3A%3A%5Breset%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="reset">
+<h2>reset()</h2>
+<pre class="literal-block">
+void <strong>reset</strong> ();
+</pre>
+<p>release ownership of the storage, removing the torrent from
+the disk subsystem. After this call the holder is empty and
+<tt class="docutils literal">operator bool()</tt> returns false.</p>
+<a name="settings_interface"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+settings_interface&labels=documentation&body=Documentation+under+heading+%22class+settings_interface%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="settings-interface">
+<h1>settings_interface</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/settings_pack.hpp">libtorrent/settings_pack.hpp</a>&quot;</p>
+<p>the common interface to <a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a> and the internal representation of
+settings.</p>
+<pre class="literal-block">
+struct settings_interface
+{
+   virtual void <strong>set_int</strong> (int name, int val) = 0;
+   virtual void <strong>set_bool</strong> (int name, bool val) = 0;
+   virtual void <strong>set_str</strong> (int name, std::string val) = 0;
+   virtual bool <strong>has_val</strong> (int name) const = 0;
+   virtual bool <strong>get_bool</strong> (int name) const = 0;
+   virtual int <strong>get_int</strong> (int name) const = 0;
+   virtual std::string const&amp; <strong>get_str</strong> (int name) const = 0;
+};
+</pre>
+<a name="set_bool()"></a>
+<a name="set_str()"></a>
+<a name="set_int()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:settings_interface%3A%3A%5Bset_bool%28%29+set_str%28%29+set_int%28%29%5D&labels=documentation&body=Documentation+under+heading+%22settings_interface%3A%3A%5Bset_bool%28%29+set_str%28%29+set_int%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="set-bool-set-str-set-int">
+<h2>set_bool() set_str() set_int()</h2>
+<pre class="literal-block">
+virtual void <strong>set_int</strong> (int name, int val) = 0;
+virtual void <strong>set_bool</strong> (int name, bool val) = 0;
+virtual void <strong>set_str</strong> (int name, std::string val) = 0;
+</pre>
+<p>store the value of a single setting. <tt class="docutils literal">name</tt> is one of the
+enum values from <tt class="docutils literal"><span class="pre">settings_pack::string_types</span></tt>,
+<tt class="docutils literal">int_types</tt> or <tt class="docutils literal">bool_types</tt>. The setter must match the
+type of the setting: <tt class="docutils literal">set_str()</tt> only accepts names from
+<tt class="docutils literal">string_types</tt>, <tt class="docutils literal">set_int()</tt> from <tt class="docutils literal">int_types</tt> and
+<tt class="docutils literal">set_bool()</tt> from <tt class="docutils literal">bool_types</tt>. Passing a name of the
+wrong type asserts in debug builds and is ignored otherwise.</p>
+<a name="has_val()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:settings_interface%3A%3A%5Bhas_val%28%29%5D&labels=documentation&body=Documentation+under+heading+%22settings_interface%3A%3A%5Bhas_val%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="has-val">
+<h2>has_val()</h2>
+<pre class="literal-block">
+virtual bool <strong>has_val</strong> (int name) const = 0;
+</pre>
+<p>returns true if a value has been explicitly set for the
+setting <tt class="docutils literal">name</tt>. If false, reads of that setting return
+the default value.</p>
+<a name="get_str()"></a>
+<a name="get_int()"></a>
+<a name="get_bool()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:settings_interface%3A%3A%5Bget_str%28%29+get_int%28%29+get_bool%28%29%5D&labels=documentation&body=Documentation+under+heading+%22settings_interface%3A%3A%5Bget_str%28%29+get_int%28%29+get_bool%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="get-str-get-int-get-bool">
+<h2>get_str() get_int() get_bool()</h2>
+<pre class="literal-block">
+virtual bool <strong>get_bool</strong> (int name) const = 0;
+virtual int <strong>get_int</strong> (int name) const = 0;
+virtual std::string const&amp; <strong>get_str</strong> (int name) const = 0;
+</pre>
+<p>retrieve the current value of a single setting. <tt class="docutils literal">name</tt> is
+one of the enum values from <tt class="docutils literal"><span class="pre">settings_pack::string_types</span></tt>,
+<tt class="docutils literal">int_types</tt> or <tt class="docutils literal">bool_types</tt>. The getter must match the
+type of the setting; if no value has been set, the default
+value of the setting is returned.</p>
+<a name="disk_observer"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+disk_observer&labels=documentation&body=Documentation+under+heading+%22class+disk_observer%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="disk-observer">
+<h1>disk_observer</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_observer.hpp">libtorrent/disk_observer.hpp</a>&quot;</p>
+<p>callback interface used to be notified when the disk write queue has
+drained below the low watermark. When the disk subsystem applies
+back-pressure, peers wanting to upload are paused; once the queue
+drains, <tt class="docutils literal">on_disk()</tt> is invoked so that those peers can resume.</p>
+<pre class="literal-block">
+struct disk_observer
+{
+   virtual void <strong>on_disk</strong> () = 0;
+};
+</pre>
+<a name="on_disk()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_observer%3A%3A%5Bon_disk%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_observer%3A%3A%5Bon_disk%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="on-disk">
+<h2>on_disk()</h2>
+<pre class="literal-block">
+virtual void <strong>on_disk</strong> () = 0;
+</pre>
+<p>called when the disk cache size has dropped
+below the low watermark again and we can
+resume downloading from peers</p>
+<a name="buffer_allocator_interface"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+buffer_allocator_interface&labels=documentation&body=Documentation+under+heading+%22class+buffer_allocator_interface%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="buffer-allocator-interface">
+<h1>buffer_allocator_interface</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_buffer_holder.hpp">libtorrent/disk_buffer_holder.hpp</a>&quot;</p>
+<p>the interface for freeing disk buffers, used by the <a class="reference external" href="reference-Custom_Storage.html#disk_buffer_holder">disk_buffer_holder</a>.
+when implementing <a class="reference external" href="reference-Custom_Storage.html#disk_interface">disk_interface</a>, this must also be implemented in order
+to return disk buffers back to libtorrent</p>
+<pre class="literal-block">
+struct buffer_allocator_interface
+{
+   virtual void <strong>free_disk_buffer</strong> (char* b) = 0;
+   virtual void <strong>free_multiple_buffers</strong> (span&lt;char*&gt; bufs) = 0;
+};
+</pre>
+<a name="free_disk_buffer()"></a>
+<a name="free_multiple_buffers()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:buffer_allocator_interface%3A%3A%5Bfree_disk_buffer%28%29+free_multiple_buffers%28%29%5D&labels=documentation&body=Documentation+under+heading+%22buffer_allocator_interface%3A%3A%5Bfree_disk_buffer%28%29+free_multiple_buffers%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="free-disk-buffer-free-multiple-buffers">
+<h2>free_disk_buffer() free_multiple_buffers()</h2>
+<pre class="literal-block">
+virtual void <strong>free_disk_buffer</strong> (char* b) = 0;
+virtual void <strong>free_multiple_buffers</strong> (span&lt;char*&gt; bufs) = 0;
+</pre>
+<p>returns one or more disk buffers (previously handed out by
+the disk subsystem) back to the allocator. The bulk
+overload, <tt class="docutils literal">free_multiple_buffers()</tt>, lets callers free a
+batch of buffers under a single mutex acquisition.</p>
+<a name="disk_buffer_holder"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+disk_buffer_holder&labels=documentation&body=Documentation+under+heading+%22class+disk_buffer_holder%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="disk-buffer-holder">
+<h1>disk_buffer_holder</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_buffer_holder.hpp">libtorrent/disk_buffer_holder.hpp</a>&quot;</p>
+<p>The disk buffer holder acts like a <tt class="docutils literal">unique_ptr</tt> that frees a disk buffer
+when it's destructed</p>
+<p>If this buffer holder is moved-from, default constructed or reset,
+<tt class="docutils literal">data()</tt> will return nullptr.</p>
+<pre class="literal-block">
+struct disk_buffer_holder
+{
+   disk_buffer_holder&amp; <strong>operator=</strong> (disk_buffer_holder&amp;&amp;) &amp; noexcept;
+   <strong>disk_buffer_holder</strong> (disk_buffer_holder&amp;&amp;) noexcept;
+   <strong>disk_buffer_holder</strong> (disk_buffer_holder const&amp;) = delete;
+   disk_buffer_holder&amp; <strong>operator=</strong> (disk_buffer_holder const&amp;) = delete;
+   <strong>disk_buffer_holder</strong> (buffer_allocator_interface&amp; alloc, char* buf) noexcept;
+   <strong>disk_buffer_holder</strong> () noexcept = default;
+   <strong>~disk_buffer_holder</strong> ();
+   char* <strong>data</strong> () const noexcept;
+   void <strong>reset</strong> ();
+   void <strong>swap</strong> (disk_buffer_holder&amp; h) noexcept;
+   bool <strong>is_mutable</strong> () const noexcept;
+   explicit operator <strong>bool</strong> () const noexcept;
+};
+</pre>
+<a name="disk_buffer_holder()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bdisk_buffer_holder%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bdisk_buffer_holder%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="disk-buffer-holder-1">
+<h2>disk_buffer_holder()</h2>
+<pre class="literal-block">
+<strong>disk_buffer_holder</strong> (buffer_allocator_interface&amp; alloc, char* buf) noexcept;
+</pre>
+<p>construct a buffer holder that will free the held buffer
+using a disk buffer pool directly (there's only one
+disk_buffer_pool per <a class="reference external" href="reference-Session.html#session">session</a>)</p>
+<a name="disk_buffer_holder()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bdisk_buffer_holder%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bdisk_buffer_holder%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="disk-buffer-holder-2">
+<h2>disk_buffer_holder()</h2>
+<pre class="literal-block">
+<strong>disk_buffer_holder</strong> () noexcept = default;
+</pre>
+<p>default construct a holder that does not own any buffer</p>
+<a name="~disk_buffer_holder()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5B~disk_buffer_holder%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5B~disk_buffer_holder%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="disk-buffer-holder-3">
+<h2>~disk_buffer_holder()</h2>
+<pre class="literal-block">
+<strong>~disk_buffer_holder</strong> ();
+</pre>
+<p>frees disk buffer held by this object</p>
+<a name="data()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bdata%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bdata%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="data">
+<h2>data()</h2>
+<pre class="literal-block">
+char* <strong>data</strong> () const noexcept;
+</pre>
+<p>return a pointer to the held buffer, if any. Otherwise returns nullptr.</p>
+<a name="reset()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Breset%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Breset%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="reset-1">
+<h2>reset()</h2>
+<pre class="literal-block">
+void <strong>reset</strong> ();
+</pre>
+<p>free the held disk buffer, if any, and clear the holder. This sets the
+holder object to a default-constructed state</p>
+<a name="swap()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bswap%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bswap%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="swap">
+<h2>swap()</h2>
+<pre class="literal-block">
+void <strong>swap</strong> (disk_buffer_holder&amp; h) noexcept;
+</pre>
+<p>swap pointers of two disk buffer holders.</p>
+<a name="is_mutable()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bis_mutable%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bis_mutable%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="is-mutable">
+<h2>is_mutable()</h2>
+<pre class="literal-block">
+bool <strong>is_mutable</strong> () const noexcept;
+</pre>
+<p>if this returns true, the buffer may not be modified in place</p>
+<a name="bool()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_holder%3A%3A%5Bbool%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_holder%3A%3A%5Bbool%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="bool">
+<h2>bool()</h2>
+<pre class="literal-block">
+explicit operator <strong>bool</strong> () const noexcept;
+</pre>
+<p>implicitly convertible to true if the object is currently holding a
+buffer</p>
+<a name="disk_buffer_ref"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+disk_buffer_ref&labels=documentation&body=Documentation+under+heading+%22class+disk_buffer_ref%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="disk-buffer-ref">
+<h1>disk_buffer_ref</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_buffer_holder.hpp">libtorrent/disk_buffer_holder.hpp</a>&quot;</p>
+<p>Pointer-only disk buffer reference. Holds a char* but neither the allocator
+nor the size. Has unique_ptr-like move semantics. The destructor asserts that
+the pointer is null. The buffer must be transferred to a <a class="reference external" href="reference-Custom_Storage.html#bulk_free_buffer">bulk_free_buffer</a>
+before this goes out of scope. Since it has no allocator, it cannot free the
+buffer itself.</p>
+<pre class="literal-block">
+struct disk_buffer_ref
+{
+   <strong>disk_buffer_ref</strong> () noexcept = default;
+   explicit <strong>disk_buffer_ref</strong> (disk_buffer_holder&amp;&amp; h) noexcept;
+   <strong>disk_buffer_ref</strong> (disk_buffer_ref&amp;&amp;) noexcept;
+   disk_buffer_ref&amp; <strong>operator=</strong> (disk_buffer_ref const&amp;) = delete;
+   disk_buffer_ref&amp; <strong>operator=</strong> (disk_buffer_ref&amp;&amp;) noexcept;
+   <strong>disk_buffer_ref</strong> (disk_buffer_ref const&amp;) = delete;
+   <strong>~disk_buffer_ref</strong> ();
+   char* <strong>data</strong> () const noexcept;
+   explicit operator <strong>bool</strong> () const noexcept;
+};
+</pre>
+<a name="disk_buffer_ref()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_ref%3A%3A%5Bdisk_buffer_ref%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_ref%3A%3A%5Bdisk_buffer_ref%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="disk-buffer-ref-1">
+<h2>disk_buffer_ref()</h2>
+<pre class="literal-block">
+explicit <strong>disk_buffer_ref</strong> (disk_buffer_holder&amp;&amp; h) noexcept;
+</pre>
+<p>take ownership of the buffer held by <tt class="docutils literal">h</tt>, leaving <tt class="docutils literal">h</tt>
+empty. The buffer must subsequently be transferred to a
+<tt class="docutils literal">bulk_free_buffer</tt> for release; this type cannot free the
+buffer itself.</p>
+<a name="bool()"></a>
+<a name="data()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:disk_buffer_ref%3A%3A%5Bbool%28%29+data%28%29%5D&labels=documentation&body=Documentation+under+heading+%22disk_buffer_ref%3A%3A%5Bbool%28%29+data%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="bool-data">
+<h2>bool() data()</h2>
+<pre class="literal-block">
+char* <strong>data</strong> () const noexcept;
+explicit operator <strong>bool</strong> () const noexcept;
+</pre>
+<p>returns a pointer to the held buffer, or nullptr if this
+reference is empty. <tt class="docutils literal">operator bool()</tt> returns true iff a
+buffer is held.</p>
+<a name="bulk_free_buffer"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+bulk_free_buffer&labels=documentation&body=Documentation+under+heading+%22class+bulk_free_buffer%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="bulk-free-buffer">
+<h1>bulk_free_buffer</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_buffer_holder.hpp">libtorrent/disk_buffer_holder.hpp</a>&quot;</p>
+<p>Accumulates disk buffers to be freed in a single batch call, reducing
+allocator mutex acquisitions from one per buffer to one per batch.
+All buffers added must share the same allocator.
+Freeing happens in the destructor.</p>
+<pre class="literal-block">
+struct bulk_free_buffer
+{
+   explicit <strong>bulk_free_buffer</strong> (buffer_allocator_interface&amp; alloc);
+   void <strong>add</strong> (disk_buffer_ref r);
+   <strong>~bulk_free_buffer</strong> ();
+};
+</pre>
+<a name="bulk_free_buffer()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:bulk_free_buffer%3A%3A%5Bbulk_free_buffer%28%29%5D&labels=documentation&body=Documentation+under+heading+%22bulk_free_buffer%3A%3A%5Bbulk_free_buffer%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="bulk-free-buffer-1">
+<h2>bulk_free_buffer()</h2>
+<pre class="literal-block">
+explicit <strong>bulk_free_buffer</strong> (buffer_allocator_interface&amp; alloc);
+</pre>
+<p>construct an empty batch tied to the given allocator. All
+buffers added via <tt class="docutils literal">add()</tt> must have come from this same
+allocator. The batch is freed in the destructor.</p>
+<a name="add()"></a>
+<a name="~bulk_free_buffer()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:bulk_free_buffer%3A%3A%5Badd%28%29+~bulk_free_buffer%28%29%5D&labels=documentation&body=Documentation+under+heading+%22bulk_free_buffer%3A%3A%5Badd%28%29+~bulk_free_buffer%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="add-bulk-free-buffer">
+<h2>add() ~bulk_free_buffer()</h2>
+<pre class="literal-block">
+void <strong>add</strong> (disk_buffer_ref r);
+<strong>~bulk_free_buffer</strong> ();
+</pre>
+<p>transfer ownership of h's buffer into this batch.</p>
+<a name="status_t"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:status_t&labels=documentation&body=Documentation+under+heading+%22status_t%22+could+be+improved">report issue</a>]</span></div>
+</div>
+<div class="section" id="status-t">
+<h1>status_t</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_interface.hpp">libtorrent/disk_interface.hpp</a>&quot;</p>
+<a name="status_t::fatal_disk_error"></a><dl class="docutils">
+<dt>fatal_disk_error</dt>
+<dd>the disk operation could not be completed because of an
+unrecoverable error (e.g. failed write). The torrent is paused
+and a <tt class="docutils literal">file_error_alert</tt> is posted.</dd>
+</dl>
+<a name="status_t::need_full_check"></a><dl class="docutils">
+<dt>need_full_check</dt>
+<dd>returned from check_fastresume to indicate that resume data
+failed validation and a full piece-hash check is required.</dd>
+</dl>
+<a name="status_t::file_exist"></a><dl class="docutils">
+<dt>file_exist</dt>
+<dd>returned from move_storage when the destination already exists
+and the <tt class="docutils literal">dont_replace</tt> flag was set.</dd>
+</dl>
+<a name="status_t::oversized_file"></a><dl class="docutils">
+<dt>oversized_file</dt>
+<dd>returned from check_fastresume when a file on disk is larger
+than the size recorded in the .torrent metadata.
+This triggers an <a class="reference external" href="reference-Alerts.html#alert">alert</a> to let the user decide whether to truncate the
+file or save the torrent in another directory.</dd>
+</dl>
+<a name="status_t::job_deferred"></a><dl class="docutils">
+<dt>job_deferred</dt>
+<dd>Returned by do_job(hash) when the job was hung on a cache piece.
+kick_hasher will post it to completed_jobs once hashing finishes.
+perform_job() checks this flag before writing j-&gt;ret.</dd>
+</dl>
+<a name="file_open_mode_t"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:file_open_mode_t&labels=documentation&body=Documentation+under+heading+%22file_open_mode_t%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="file-open-mode-t">
+<h1>file_open_mode_t</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/disk_interface.hpp">libtorrent/disk_interface.hpp</a>&quot;</p>
+<a name="file_open_mode_t::read_only"></a><dl class="docutils">
+<dt>read_only</dt>
+<dd>open the file for reading only</dd>
+</dl>
+<a name="file_open_mode_t::write_only"></a><dl class="docutils">
+<dt>write_only</dt>
+<dd>open the file for writing only</dd>
+</dl>
+<a name="file_open_mode_t::read_write"></a><dl class="docutils">
+<dt>read_write</dt>
+<dd>open the file for reading and writing</dd>
+</dl>
+<a name="file_open_mode_t::rw_mask"></a><dl class="docutils">
+<dt>rw_mask</dt>
+<dd>the mask for the bits determining read or write mode</dd>
+</dl>
+<a name="file_open_mode_t::sparse"></a><dl class="docutils">
+<dt>sparse</dt>
+<dd>open the file in sparse mode (if supported by the
+filesystem).</dd>
+</dl>
+<a name="file_open_mode_t::no_atime"></a><dl class="docutils">
+<dt>no_atime</dt>
+<dd>don't update the access timestamps on the file (if
+supported by the operating system and filesystem).
+this generally improves disk performance.</dd>
+</dl>
+<a name="file_open_mode_t::random_access"></a><dl class="docutils">
+<dt>random_access</dt>
+<dd>When this is not set, the kernel is hinted that access to this file will
+be made sequentially.</dd>
+</dl>
+<a name="file_open_mode_t::mmapped"></a><dl class="docutils">
+<dt>mmapped</dt>
+<dd>the file is memory mapped</dd>
+</dl>
+</div>
+
+    </div>
+    </div>
+    <div id="gradient"></div>
+    <div id="filler">
+    <div id="footer">
+    <div><a href="index.html">home</a></div>
+    <div><a href="https://blog.libtorrent.org">blog</a></div>
+    <div><a href="utp.html">uTP</a></div>
+    <div><a href="https://sourceforge.net/projects/libtorrent/files/libtorrent/">download</a></div>
+    <div><a href="reference.html">documentation</a></div>
+    <div><a href="dht_store.html">DHT put extension</a></div>
+    <div><a href="python_binding.html">python bindings</a></div>
+    <div><a href="features-ref.html">features</a></div>
+    <div><a href="dht_sec.html">DHT security extension</a></div>
+    <div><a href="https://sourceforge.net/p/libtorrent/mailman/libtorrent-discuss/">mailing list archive</a></div>
+    <div><a href="contributing.html">contributing</a></div>
+    <div><a href="streaming.html">streaming</a></div>
+    <div><a href="https://github.com/arvidn/libtorrent/issues">report a bug</a></div>
+    <div><a href="building.html">building</a></div>
+    <div><a href="bittorrent.pdf">bittorrent slides</a></div>
+    </div>
+	</div>
+
+</div>
+</body>
+</html>

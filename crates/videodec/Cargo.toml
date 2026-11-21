@@ -1,0 +1,14 @@
+[package]
+name = "realgame-videodec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+realgame-types = { path = "../types" }
+realgame-ffmpeg = { path = "../ffmpeg" }
+realgame-demux = { path = "../demux" }
+core-foundation = "0.10"
+
+[build-dependencies]
+bindgen = "0.72"

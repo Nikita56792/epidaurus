@@ -1,0 +1,23 @@
+# Build artifacts
+/target/
+/app/build/
+/crates/torrent/third_party/build/
+/crates/torrent/third_party/install/
+/.swiftprobe/
+
+# macOS & editor files
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local test media (may contain third-party samples)
+/testdata/
+
+# Research scratch and DMG builds
+crates/audiodec/.research/
+crates/torrent/third_party/*.log
+crates/torrent/third_party/build/
+crates/torrent/third_party/install/
+*.dmg

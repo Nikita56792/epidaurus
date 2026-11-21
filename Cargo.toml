@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/types",
+    "crates/ffmpeg",
+    "crates/demux",
+    "crates/videodec",
+    "crates/audiodec",
+    "crates/core",
+    "crates/torrent",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = true

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="generator" content="Docutils 0.20.1: https://docutils.sourceforge.io/" />
+<title>libtorrent</title>
+<meta name="description" content="A feature complete BitTorrent protocol implementation as a C++ library">
+<meta name=viewport content="width=device-width, initial-scale=1">
+<meta property="og:image" content="img/logo-color.png" />
+<meta property="og:site_name" content="libtorrent" />
+<link rel="stylesheet" href="style.css" type="text/css" />
+</head>
+<body>
+<div class="document">
+    <div id="container">
+    <a href="index.html">
+    <img src="img/logo-color-text.png" alt="libtorrent logo"/>
+    </a>
+    <div>
+
+<table class="docinfo" frame="void" rules="none">
+<col class="docinfo-name" />
+<col class="docinfo-content" />
+<tbody valign="top">
+<tr><th class="docinfo-name">Version:</th>
+<td>2.1.2</td></tr>
+</tbody>
+</table>
+<p><a class="reference external" href="reference.html">home</a></p>
+<div class="contents topic" id="table-of-contents">
+<p class="topic-title">Table of contents</p>
+<ul class="simple">
+<li><a class="reference internal" href="#load-torrent-limits" id="toc-entry-1">load_torrent_limits</a></li>
+<li><a class="reference internal" href="#torrent-info" id="toc-entry-2">torrent_info</a><ul>
+<li><a class="reference internal" href="#torrent-info-1" id="toc-entry-3">torrent_info()</a></li>
+<li><a class="reference internal" href="#torrent-info-2" id="toc-entry-4">torrent_info()</a></li>
+<li><a class="reference internal" href="#torrent-info-3" id="toc-entry-5">~torrent_info()</a></li>
+<li><a class="reference internal" href="#layout" id="toc-entry-6">layout()</a></li>
+<li><a class="reference internal" href="#collections-similar-torrents" id="toc-entry-7">collections() similar_torrents()</a></li>
+<li><a class="reference internal" href="#total-size" id="toc-entry-8">total_size()</a></li>
+<li><a class="reference internal" href="#size-on-disk" id="toc-entry-9">size_on_disk()</a></li>
+<li><a class="reference internal" href="#piece-length-num-pieces" id="toc-entry-10">piece_length() num_pieces()</a></li>
+<li><a class="reference internal" href="#blocks-per-piece" id="toc-entry-11">blocks_per_piece()</a></li>
+<li><a class="reference internal" href="#end-piece-piece-range-last-piece" id="toc-entry-12">end_piece() piece_range() last_piece()</a></li>
+<li><a class="reference internal" href="#info-hash-info-hashes" id="toc-entry-13">info_hash() info_hashes()</a></li>
+<li><a class="reference internal" href="#v2-v1" id="toc-entry-14">v2() v1()</a></li>
+<li><a class="reference internal" href="#num-files" id="toc-entry-15">num_files()</a></li>
+<li><a class="reference internal" href="#map-block" id="toc-entry-16">map_block()</a></li>
+<li><a class="reference internal" href="#map-file" id="toc-entry-17">map_file()</a></li>
+<li><a class="reference internal" href="#ssl-cert" id="toc-entry-18">ssl_cert()</a></li>
+<li><a class="reference internal" href="#is-valid" id="toc-entry-19">is_valid()</a></li>
+<li><a class="reference internal" href="#priv" id="toc-entry-20">priv()</a></li>
+<li><a class="reference internal" href="#is-i2p" id="toc-entry-21">is_i2p()</a></li>
+<li><a class="reference internal" href="#piece-size" id="toc-entry-22">piece_size()</a></li>
+<li><a class="reference internal" href="#piece-size-for-req" id="toc-entry-23">piece_size_for_req()</a></li>
+<li><a class="reference internal" href="#hash-for-piece-hash-for-piece-ptr" id="toc-entry-24">hash_for_piece() hash_for_piece_ptr()</a></li>
+<li><a class="reference internal" href="#is-loaded" id="toc-entry-25">is_loaded()</a></li>
+<li><a class="reference internal" href="#name" id="toc-entry-26">name()</a></li>
+<li><a class="reference internal" href="#info-section" id="toc-entry-27">info_section()</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<a name="load_torrent_limits"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+load_torrent_limits&labels=documentation&body=Documentation+under+heading+%22class+load_torrent_limits%22+could+be+improved">report issue</a>]</span><div class="section" id="load-torrent-limits">
+<h1>load_torrent_limits</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/torrent_info.hpp">libtorrent/torrent_info.hpp</a>&quot;</p>
+<p>this object holds configuration options for limits to use when loading
+torrents. They are meant to prevent loading potentially malicious torrents
+that cause excessive memory allocations.</p>
+<pre class="literal-block">
+struct load_torrent_limits
+{
+   int <strong>max_buffer_size</strong>  = 10000000;
+   int <strong>max_pieces</strong>  = 0x200000;
+   int <strong>max_decode_depth</strong>  = 100;
+   int <strong>max_decode_tokens</strong>  = 3000000;
+   int <strong>max_duplicate_filenames</strong>  = 500;
+   int <strong>max_directory_depth</strong>  = 100;
+};
+</pre>
+<a name="max_buffer_size"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_buffer_size%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_buffer_size%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_buffer_size</dt>
+<dd>the max size of a .torrent file to load into RAM</dd>
+</dl>
+<a name="max_pieces"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_pieces%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_pieces%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_pieces</dt>
+<dd>the max number of pieces allowed in the torrent</dd>
+</dl>
+<a name="max_decode_depth"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_decode_depth%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_decode_depth%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_decode_depth</dt>
+<dd>the max recursion depth in the bdecoded structure</dd>
+</dl>
+<a name="max_decode_tokens"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_decode_tokens%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_decode_tokens%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_decode_tokens</dt>
+<dd>the max number of bdecode tokens</dd>
+</dl>
+<a name="max_duplicate_filenames"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_duplicate_filenames%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_duplicate_filenames%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_duplicate_filenames</dt>
+<dd>the max number of files with same filename allowed in the torrent.
+Files with the same filename are disambiguated by appending a
+counter. This operation is not cheap and a malicious torrent may pose
+a DoS attack, stalling torrent parsing.</dd>
+</dl>
+<a name="max_directory_depth"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:load_torrent_limits%3A%3A%5Bmax_directory_depth%5D&labels=documentation&body=Documentation+under+heading+%22load_torrent_limits%3A%3A%5Bmax_directory_depth%5D%22+could+be+improved">report issue</a>]</span><dl class="docutils">
+<dt>max_directory_depth</dt>
+<dd>the max depth of the directory structure of files in the torrent. It
+protects against malicious torrents with a deeply nested directory
+structure.</dd>
+</dl>
+<a name="torrent_info"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:class+torrent_info&labels=documentation&body=Documentation+under+heading+%22class+torrent_info%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="torrent-info">
+<h1>torrent_info</h1>
+<p>Declared in &quot;<a class="reference external" href="include/libtorrent/torrent_info.hpp">libtorrent/torrent_info.hpp</a>&quot;</p>
+<p>the <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> class holds the information found in a .torrent file.</p>
+<pre class="literal-block">
+class torrent_info
+{
+   explicit <strong>torrent_info</strong> (info_hash_t const&amp; info_hash);
+   <strong>torrent_info</strong> (torrent_info const&amp; t);
+   <strong>torrent_info</strong> (bdecode_node const&amp; info_section, error_code&amp; ec
+      , load_torrent_limits const&amp; cfg
+      , from_info_section_t);
+   <strong>~torrent_info</strong> ();
+   file_storage const&amp; <strong>layout</strong> () const;
+   std::vector&lt;sha1_hash&gt; <strong>similar_torrents</strong> () const;
+   std::vector&lt;std::string&gt; <strong>collections</strong> () const;
+   std::int64_t <strong>total_size</strong> () const;
+   std::int64_t <strong>size_on_disk</strong> () const;
+   int <strong>piece_length</strong> () const;
+   int <strong>num_pieces</strong> () const;
+   int <strong>blocks_per_piece</strong> () const;
+   index_range&lt;piece_index_t&gt; <strong>piece_range</strong> () const;
+   piece_index_t <strong>end_piece</strong> () const;
+   piece_index_t <strong>last_piece</strong> () const;
+   sha1_hash <strong>info_hash</strong> () const noexcept;
+   info_hash_t const&amp; <strong>info_hashes</strong> () const;
+   bool <strong>v1</strong> () const;
+   bool <strong>v2</strong> () const;
+   int <strong>num_files</strong> () const;
+   std::vector&lt;file_slice&gt; <strong>map_block</strong> (piece_index_t const piece
+      , std::int64_t offset, int size) const;
+   peer_request <strong>map_file</strong> (file_index_t const file, std::int64_t offset, int size) const;
+   string_view <strong>ssl_cert</strong> () const;
+   bool <strong>is_valid</strong> () const;
+   bool <strong>priv</strong> () const;
+   bool <strong>is_i2p</strong> () const;
+   int <strong>piece_size</strong> (piece_index_t index) const;
+   int <strong>piece_size_for_req</strong> (piece_index_t index) const;
+   sha1_hash <strong>hash_for_piece</strong> (piece_index_t index) const;
+   char const* <strong>hash_for_piece_ptr</strong> (piece_index_t const index) const;
+   bool <strong>is_loaded</strong> () const;
+   const std::string&amp; <strong>name</strong> () const;
+   span&lt;char const&gt; <strong>info_section</strong> () const;
+};
+</pre>
+<a name="torrent_info()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Btorrent_info%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Btorrent_info%28%29%5D%22+could+be+improved">report issue</a>]</span><div class="section" id="torrent-info-1">
+<h2>torrent_info()</h2>
+<pre class="literal-block">
+explicit <strong>torrent_info</strong> (info_hash_t const&amp; info_hash);
+</pre>
+<p>constructs an empty <tt class="docutils literal">torrent_info</tt> containing only an
+info-hash. Useful for magnet links: the resulting object has
+no metadata (no file list, no piece hashes) but the info-hash
+is set so it can be passed to <tt class="docutils literal"><span class="pre">session::add_torrent()</span></tt>.</p>
+<p>This object is not filled in once metadata is received from
+peers. The torrent installs a new <tt class="docutils literal">torrent_info</tt> instance
+internally rather than updating this one. Retrieve the populated
+metadata via <tt class="docutils literal"><span class="pre">torrent_handle::torrent_file()</span></tt>.</p>
+<a name="torrent_info()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Btorrent_info%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Btorrent_info%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="torrent-info-2">
+<h2>torrent_info()</h2>
+<pre class="literal-block">
+<strong>torrent_info</strong> (bdecode_node const&amp; info_section, error_code&amp; ec
+      , load_torrent_limits const&amp; cfg
+      , from_info_section_t);
+</pre>
+<p>Construct a <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object from the parsed info-section
+pointed to by <cite>info_section</cite>. The info-section buffer will be copied
+into <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a>.</p>
+<a name="~torrent_info()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5B~torrent_info%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5B~torrent_info%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="torrent-info-3">
+<h2>~torrent_info()</h2>
+<pre class="literal-block">
+<strong>~torrent_info</strong> ();
+</pre>
+<p>frees all storage associated with this <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object</p>
+<a name="layout()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Blayout%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Blayout%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="layout">
+<h2>layout()</h2>
+<pre class="literal-block">
+file_storage const&amp; <strong>layout</strong> () const;
+</pre>
+<p>The <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> object contains the information on how to map the
+pieces to files. It is separated from the <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object as the
+disk I/O subsystem only needs access to file names and sizes.
+The <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> object is immutable, renamed files are recorded
+separately. <tt class="docutils literal">layout()</tt> returns the original <a class="reference external" href="reference-Storage.html#filenames">filenames</a>, as found in
+the .torrent file. Files may be renamed to de-duplicate names, or to
+correct invalid <a class="reference external" href="reference-Storage.html#filenames">filenames</a>.</p>
+<p>For more information on the <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> object, see the separate
+document on how to create torrents.</p>
+<a name="collections()"></a>
+<a name="similar_torrents()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bcollections%28%29+similar_torrents%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bcollections%28%29+similar_torrents%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="collections-similar-torrents">
+<h2>collections() similar_torrents()</h2>
+<pre class="literal-block">
+std::vector&lt;sha1_hash&gt; <strong>similar_torrents</strong> () const;
+std::vector&lt;std::string&gt; <strong>collections</strong> () const;
+</pre>
+<p>These two functions are related to <a class="reference external" href="https://www.bittorrent.org/beps/bep_0038.html">BEP 38</a> (mutable torrents). The
+vectors returned from these correspond to the &quot;similar&quot; and
+&quot;collections&quot; keys in the .torrent file. Both info-hashes and
+collections from within the info-dict and from outside of it are
+included.</p>
+<a name="total_size()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Btotal_size%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Btotal_size%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="total-size">
+<h2>total_size()</h2>
+<pre class="literal-block">
+std::int64_t <strong>total_size</strong> () const;
+</pre>
+<p><tt class="docutils literal">total_size()</tt> returns the total number of bytes the torrent-file
+represents. Note that this is the number of pieces times the piece
+size (modulo the last piece possibly being smaller). With pad files,
+the total size will be larger than the sum of all (regular) file
+sizes.</p>
+<a name="size_on_disk()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bsize_on_disk%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bsize_on_disk%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="size-on-disk">
+<h2>size_on_disk()</h2>
+<pre class="literal-block">
+std::int64_t <strong>size_on_disk</strong> () const;
+</pre>
+<p>returns the sum of all non-pad file sizes. i.e. the files that will
+actually be saved to disk by this torrent.</p>
+<a name="piece_length()"></a>
+<a name="num_pieces()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bpiece_length%28%29+num_pieces%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bpiece_length%28%29+num_pieces%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="piece-length-num-pieces">
+<h2>piece_length() num_pieces()</h2>
+<pre class="literal-block">
+int <strong>piece_length</strong> () const;
+int <strong>num_pieces</strong> () const;
+</pre>
+<p><tt class="docutils literal">piece_length()</tt> and <tt class="docutils literal">num_pieces()</tt> returns the number of byte
+for each piece and the total number of pieces, respectively. The
+difference between <tt class="docutils literal">piece_size()</tt> and <tt class="docutils literal">piece_length()</tt> is that
+<tt class="docutils literal">piece_size()</tt> takes the piece index as argument and gives you the
+exact size of that piece. It will always be the same as
+<tt class="docutils literal">piece_length()</tt> except in the case of the last piece, which may be
+smaller.</p>
+<a name="blocks_per_piece()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bblocks_per_piece%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bblocks_per_piece%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="blocks-per-piece">
+<h2>blocks_per_piece()</h2>
+<pre class="literal-block">
+int <strong>blocks_per_piece</strong> () const;
+</pre>
+<p>returns the number of blocks there are in the typical piece. There
+may be fewer in the last piece)</p>
+<a name="end_piece()"></a>
+<a name="piece_range()"></a>
+<a name="last_piece()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bend_piece%28%29+piece_range%28%29+last_piece%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bend_piece%28%29+piece_range%28%29+last_piece%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="end-piece-piece-range-last-piece">
+<h2>end_piece() piece_range() last_piece()</h2>
+<pre class="literal-block">
+index_range&lt;piece_index_t&gt; <strong>piece_range</strong> () const;
+piece_index_t <strong>end_piece</strong> () const;
+piece_index_t <strong>last_piece</strong> () const;
+</pre>
+<p><tt class="docutils literal">last_piece()</tt> returns the index to the last piece in the torrent and
+<tt class="docutils literal">end_piece()</tt> returns the index to the one-past-end piece in the
+torrent
+<tt class="docutils literal">piece_range()</tt> returns an implementation-defined type that can be
+used as the container in a range-for loop. Where the values are the
+indices of all pieces in the <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a>.</p>
+<a name="info_hash()"></a>
+<a name="info_hashes()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Binfo_hash%28%29+info_hashes%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Binfo_hash%28%29+info_hashes%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="info-hash-info-hashes">
+<h2>info_hash() info_hashes()</h2>
+<pre class="literal-block">
+sha1_hash <strong>info_hash</strong> () const noexcept;
+info_hash_t const&amp; <strong>info_hashes</strong> () const;
+</pre>
+<p>returns the info-hash of the torrent. For BitTorrent v2 support, use
+<tt class="docutils literal">info_hashes()</tt> to get an object that may hold both a v1 and v2
+info-hash</p>
+<a name="v2()"></a>
+<a name="v1()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bv2%28%29+v1%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bv2%28%29+v1%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="v2-v1">
+<h2>v2() v1()</h2>
+<pre class="literal-block">
+bool <strong>v1</strong> () const;
+bool <strong>v2</strong> () const;
+</pre>
+<p>returns whether this torrent has v1 and/or v2 metadata, respectively.
+Hybrid torrents have both. These are shortcuts for
+info_hashes().has_v1() and info_hashes().has_v2() calls.</p>
+<a name="num_files()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bnum_files%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bnum_files%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="num-files">
+<h2>num_files()</h2>
+<pre class="literal-block">
+int <strong>num_files</strong> () const;
+</pre>
+<p>If you need index-access to files you can use the <tt class="docutils literal">num_files()</tt> along
+with the <tt class="docutils literal">file_path()</tt>, <tt class="docutils literal">file_size()</tt>-family of functions to access
+files using indices.</p>
+<a name="map_block()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bmap_block%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bmap_block%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="map-block">
+<h2>map_block()</h2>
+<pre class="literal-block">
+std::vector&lt;file_slice&gt; <strong>map_block</strong> (piece_index_t const piece
+      , std::int64_t offset, int size) const;
+</pre>
+<p>This function will map a piece index, a byte offset within that piece
+and a size (in bytes) into the corresponding files with offsets where
+that data for that piece is supposed to be stored. See <a class="reference external" href="reference-Storage.html#file_slice">file_slice</a>.</p>
+<a name="map_file()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bmap_file%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bmap_file%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="map-file">
+<h2>map_file()</h2>
+<pre class="literal-block">
+peer_request <strong>map_file</strong> (file_index_t const file, std::int64_t offset, int size) const;
+</pre>
+<p>This function will map a range in a specific file into a range in the
+torrent. The <tt class="docutils literal">file_offset</tt> parameter is the offset in the file,
+given in bytes, where 0 is the start of the file. See <a class="reference external" href="reference-Core.html#peer_request">peer_request</a>.</p>
+<p>The input range is assumed to be valid within the torrent.
+<tt class="docutils literal">file_offset</tt> + <tt class="docutils literal">size</tt> is not allowed to be greater than the file
+size. <tt class="docutils literal">file_index</tt> must refer to a valid file, i.e. it cannot be &gt;=
+<tt class="docutils literal">num_files()</tt>.</p>
+<a name="ssl_cert()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bssl_cert%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bssl_cert%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="ssl-cert">
+<h2>ssl_cert()</h2>
+<pre class="literal-block">
+string_view <strong>ssl_cert</strong> () const;
+</pre>
+<p>Returns the SSL root certificate for the torrent, if it is an SSL
+torrent. Otherwise returns an empty string. The certificate is
+the public certificate in x509 format.</p>
+<a name="is_valid()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bis_valid%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bis_valid%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="is-valid">
+<h2>is_valid()</h2>
+<pre class="literal-block">
+bool <strong>is_valid</strong> () const;
+</pre>
+<p>returns true if this <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object has a torrent loaded.
+This is primarily used to determine if a magnet link has had its
+metadata resolved yet or not.</p>
+<a name="priv()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bpriv%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bpriv%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="priv">
+<h2>priv()</h2>
+<pre class="literal-block">
+bool <strong>priv</strong> () const;
+</pre>
+<p>returns true if this torrent is private. i.e., the client should not
+advertise itself on the trackerless network (the Kademlia DHT) for this torrent.</p>
+<a name="is_i2p()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bis_i2p%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bis_i2p%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="is-i2p">
+<h2>is_i2p()</h2>
+<pre class="literal-block">
+bool <strong>is_i2p</strong> () const;
+</pre>
+<p>returns true if this is an i2p torrent. This is determined by whether
+or not it has a tracker whose URL domain name ends with &quot;.i2p&quot;. i2p
+torrents disable the DHT and local peer discovery as well as talking
+to peers over anything other than the i2p network.
+This is not reliably set for torrents created via resume data or
+magnet links. Prefer using torrent::is_i2p() instead.</p>
+<a name="piece_size()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bpiece_size%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bpiece_size%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="piece-size">
+<h2>piece_size()</h2>
+<pre class="literal-block">
+int <strong>piece_size</strong> (piece_index_t index) const;
+</pre>
+<p>returns the piece size of file with <tt class="docutils literal">index</tt>. This will be the same as <a class="reference external" href="reference-Torrent_Info.html#piece_length()">piece_length()</a>,
+except for the last piece, which may be shorter.</p>
+<a name="piece_size_for_req()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bpiece_size_for_req%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bpiece_size_for_req%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="piece-size-for-req">
+<h2>piece_size_for_req()</h2>
+<pre class="literal-block">
+int <strong>piece_size_for_req</strong> (piece_index_t index) const;
+</pre>
+<p>returns the piece size appropriate for computing request lengths.
+for v2-only torrents, pieces at the end of files may be shorter than
+the main piece size. For v1 and hybrid torrents, piece sizes must be
+full (except for the last piece) in order to correctly compute the
+piece hash.
+Note: this is not a trivial accessor. For v2-only torrents it calls
+<a class="reference external" href="reference-Storage.html#piece_size2()">file_storage::piece_size2()</a>, which performs an O(log n) upper_bound
+over the file list to find the file boundary that may shorten the
+piece. Cache the result when calling it repeatedly for the same
+piece in a hot path.</p>
+<a name="hash_for_piece()"></a>
+<a name="hash_for_piece_ptr()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bhash_for_piece%28%29+hash_for_piece_ptr%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bhash_for_piece%28%29+hash_for_piece_ptr%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="hash-for-piece-hash-for-piece-ptr">
+<h2>hash_for_piece() hash_for_piece_ptr()</h2>
+<pre class="literal-block">
+sha1_hash <strong>hash_for_piece</strong> (piece_index_t index) const;
+char const* <strong>hash_for_piece_ptr</strong> (piece_index_t const index) const;
+</pre>
+<p><tt class="docutils literal">hash_for_piece()</tt> takes a piece-index and returns the 20-bytes
+sha1-hash for that piece.
+<tt class="docutils literal">hash_for_piece_ptr()</tt> returns a pointer to the 20 byte sha1 digest
+for the piece. Note that the string is not 0-terminated.</p>
+<a name="is_loaded()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bis_loaded%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bis_loaded%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="is-loaded">
+<h2>is_loaded()</h2>
+<pre class="literal-block">
+bool <strong>is_loaded</strong> () const;
+</pre>
+<p>returns true if the metadata for this torrent has been loaded
+(i.e. the file list is populated). For a <tt class="docutils literal">torrent_info</tt>
+constructed from just an info-hash this returns false.</p>
+<a name="name()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Bname%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Bname%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="name">
+<h2>name()</h2>
+<pre class="literal-block">
+const std::string&amp; <strong>name</strong> () const;
+</pre>
+<p><tt class="docutils literal">name()</tt> returns the name of the torrent.
+name contains UTF-8 encoded string.</p>
+<a name="info_section()"></a><span class="report-issue">[<a href="http://github.com/arvidn/libtorrent/issues/new?title=docs:torrent_info%3A%3A%5Binfo_section%28%29%5D&labels=documentation&body=Documentation+under+heading+%22torrent_info%3A%3A%5Binfo_section%28%29%5D%22+could+be+improved">report issue</a>]</span></div>
+<div class="section" id="info-section">
+<h2>info_section()</h2>
+<pre class="literal-block">
+span&lt;char const&gt; <strong>info_section</strong> () const;
+</pre>
+<p>returns a the raw info section of the torrent file.
+The underlying buffer is still owned by the <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object</p>
+</div>
+</div>
+
+    </div>
+    </div>
+    <div id="gradient"></div>
+    <div id="filler">
+    <div id="footer">
+    <div><a href="index.html">home</a></div>
+    <div><a href="https://blog.libtorrent.org">blog</a></div>
+    <div><a href="utp.html">uTP</a></div>
+    <div><a href="https://sourceforge.net/projects/libtorrent/files/libtorrent/">download</a></div>
+    <div><a href="reference.html">documentation</a></div>
+    <div><a href="dht_store.html">DHT put extension</a></div>
+    <div><a href="python_binding.html">python bindings</a></div>
+    <div><a href="features-ref.html">features</a></div>
+    <div><a href="dht_sec.html">DHT security extension</a></div>
+    <div><a href="https://sourceforge.net/p/libtorrent/mailman/libtorrent-discuss/">mailing list archive</a></div>
+    <div><a href="contributing.html">contributing</a></div>
+    <div><a href="streaming.html">streaming</a></div>
+    <div><a href="https://github.com/arvidn/libtorrent/issues">report a bug</a></div>
+    <div><a href="building.html">building</a></div>
+    <div><a href="bittorrent.pdf">bittorrent slides</a></div>
+    </div>
+	</div>
+
+</div>
+</body>
+</html>

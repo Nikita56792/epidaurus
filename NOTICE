@@ -1,0 +1,65 @@
+Epidaurus
+Copyright (C) 2026 Epidaurus contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License in LICENSE for more details.
+
+========================================================================
+THIRD-PARTY NOTICES
+========================================================================
+
+1. truehd & oamd (Apache License, Version 2.0)
+   Vendored/used for Dolby TrueHD / OAMD spatial object decoding.
+   Licensed under the Apache License, Version 2.0.
+   See crates/audiodec/vendor/truehd/LICENSE.
+
+2. OpenSSL (Apache License, Version 2.0)
+   This product includes software developed by the OpenSSL Project
+   for use in the OpenSSL Toolkit (https://www.openssl.org/).
+
+3. Fraunhofer VVdeC (BSD-3-Clause-Clear)
+   Used for H.266/VVC software video decoding.
+   NOTE: BSD-3-Clause-Clear explicitly grants NO patent licenses.
+   Users and distributors are responsible for ensuring compliance with
+   any applicable H.266/VVC patent licensing requirements in their
+   jurisdiction.
+
+4. AutoEQ (MIT License)
+   Headphone frequency-response correction targets in
+   app/Sources/Audio/Profiles.swift are derived from AutoEQ
+   (Copyright (c) Jaakko Pasanen, https://github.com/jaakkopasanen/AutoEq)
+   and Super Review measurement data.
+
+5. HTDemucs 6-stem ONNX (MIT License, optional on-demand download)
+   Optional neural source separation model downloaded at user request
+   from Hugging Face (StemSplitio/htdemucs-6s-onnx), based on Meta
+   Research Demucs (Copyright (c) Meta Platforms, Inc. and affiliates).
+
+For the complete list of third-party components and licenses, see
+THIRD_PARTY_LICENSES.md.
+
+========================================================================
+TRADEMARK DISCLAIMERS
+========================================================================
+
+Epidaurus is an independent open-source project and is not affiliated
+with, endorsed by, or sponsored by any of the trademark holders below.
+
+- Dolby, Dolby Atmos, Dolby TrueHD, and Dolby Vision are registered
+  trademarks of Dolby Laboratories Licensing Corporation.
+- DTS and DTS:X are registered trademarks of Xperi Inc. / DTS, Inc.
+- Sony and WH-1000XM6 are trademarks or registered trademarks of
+  Sony Group Corporation.
+- Apple, macOS, Apple Silicon, ProMotion, CoreAudio, and VideoToolbox
+  are trademarks of Apple Inc., registered in the U.S. and other
+  countries.
+- All other product names, logos, and brands are the property of their
+  respective owners and are used solely for descriptive compatibility
+  and technical identification purposes.

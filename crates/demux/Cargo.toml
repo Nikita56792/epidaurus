@@ -1,0 +1,9 @@
+[package]
+name = "realgame-demux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+realgame-types = { path = "../types" }
+realgame-ffmpeg = { path = "../ffmpeg" }

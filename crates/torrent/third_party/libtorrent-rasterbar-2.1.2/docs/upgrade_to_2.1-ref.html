@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="generator" content="Docutils 0.20.1: https://docutils.sourceforge.io/" />
+<meta name="author" content="Arvid Norberg, arvid&#64;libtorrent.org" />
+<title>libtorrent</title>
+<meta name="description" content="A feature complete BitTorrent protocol implementation as a C++ library">
+<meta name=viewport content="width=device-width, initial-scale=1">
+<meta property="og:image" content="img/logo-color.png" />
+<meta property="og:site_name" content="libtorrent" />
+<link rel="stylesheet" href="style.css" type="text/css" />
+</head>
+<body>
+<div class="document" id="upgrading-to-libtorrent-2-1">
+    <div id="container">
+    <a href="index.html">
+    <img src="img/logo-color-text.png" alt="libtorrent logo"/>
+    </a>
+    <div>
+<h1 class="title">Upgrading to libtorrent 2.1</h1>
+<table class="docinfo" frame="void" rules="none">
+<col class="docinfo-name" />
+<col class="docinfo-content" />
+<tbody valign="top">
+<tr><th class="docinfo-name">Author:</th>
+<td>Arvid Norberg, <a class="last reference external" href="mailto:arvid&#64;libtorrent.org">arvid&#64;libtorrent.org</a></td></tr>
+</tbody>
+</table>
+<div class="contents topic" id="table-of-contents">
+<p class="topic-title">Table of contents</p>
+<ul class="simple">
+<li><a class="reference internal" href="#c-14-no-longer-supported" id="toc-entry-1">C++14 no longer supported</a></li>
+<li><a class="reference internal" href="#webtorrent-support" id="toc-entry-2">WebTorrent support</a></li>
+<li><a class="reference internal" href="#loading-and-saving-torrents" id="toc-entry-3">loading and saving torrents</a><ul>
+<li><a class="reference internal" href="#torrent-info-into" id="toc-entry-4">torrent_info::into()</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#creating-torrents" id="toc-entry-5">Creating torrents</a></li>
+<li><a class="reference internal" href="#resume-data-format" id="toc-entry-6">resume data format</a></li>
+<li><a class="reference internal" href="#standard-string-view" id="toc-entry-7">standard string_view</a></li>
+<li><a class="reference internal" href="#bump-api-version" id="toc-entry-8">bump API version</a></li>
+<li><a class="reference internal" href="#entry-as-a-variant" id="toc-entry-9">entry as a variant</a></li>
+<li><a class="reference internal" href="#session-construction" id="toc-entry-10">session construction</a></li>
+<li><a class="reference internal" href="#set-piece-hashes" id="toc-entry-11">set_piece_hashes()</a></li>
+<li><a class="reference internal" href="#disk-interface" id="toc-entry-12">disk_interface</a><ul>
+<li><a class="reference internal" href="#storage-params" id="toc-entry-13">storage_params</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<p>In libtorrent 2.1, some parts of the API has changed and some deprecated parts
+have been removed.
+This document summarizes the changes affecting library clients.</p>
+<div class="section" id="c-14-no-longer-supported">
+<h1>C++14 no longer supported</h1>
+<p>libtorrent 2.1 requires at least C++-17. To build with boost build, specify the
+C++ version using the <tt class="docutils literal">cxxstd=17</tt> build feature (17 is the default).</p>
+</div>
+<div class="section" id="webtorrent-support">
+<h1>WebTorrent support</h1>
+<p>The major new feature in libtorrent 2.1 is WebTorrent support. WebTorrent
+requires a stun server, it can be configured via the <tt class="docutils literal">webtorrent_stun_server</tt>
+configuration option. It defaults to &quot;stun.l.google.com:19302&quot;.</p>
+<p>WebTorrent support is enabled by default. To disable it, build with
+<tt class="docutils literal">webtorrent=off</tt> (or <tt class="docutils literal"><span class="pre">-Dwebtorrent=OFF</span></tt> with CMake).</p>
+</div>
+<div class="section" id="loading-and-saving-torrents">
+<h1>loading and saving torrents</h1>
+<p>The loading and saving of .torrent files and resume data has been simplified and
+responsibilities of classes have become clearer.</p>
+<blockquote>
+<dl class="docutils">
+<dt><a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a></dt>
+<dd><dl class="first last docutils">
+<dt>Represents the immutable info section of a torrent file. It includes:</dt>
+<dd><ul class="first last simple">
+<li>the file list</li>
+<li>piece hashes (v1 torrents)</li>
+<li>merkle root hashes (v2 torrents)</li>
+</ul>
+</dd>
+</dl>
+</dd>
+<dt><a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a></dt>
+<dd><dl class="first last docutils">
+<dt>Represents the full torrent file, including:</dt>
+<dd><ul class="first last simple">
+<li>the <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a>, which is the immutable part</li>
+<li>trackers</li>
+<li>web seed URLs</li>
+<li>piece layers (v2 torrents)</li>
+</ul>
+</dd>
+</dl>
+</dd>
+</dl>
+</blockquote>
+<p>To load a torrent file from disk, use one of <a class="reference external" href="reference-Core.html#load_torrent_file()">load_torrent_file()</a>,
+<a class="reference external" href="reference-Core.html#load_torrent_buffer()">load_torrent_buffer()</a> or <a class="reference external" href="reference-Core.html#load_torrent_parsed()">load_torrent_parsed()</a>. Those functions return an
+<a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a> object containing all the information about the torrent.</p>
+<p>To save a torrent file from an active torrent <a class="reference external" href="reference-Session.html#session">session</a>, first ask for the
+<a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a> object by calling <a class="reference external" href="reference-Torrent_Handle.html#save_resume_data()">save_resume_data()</a> and pass in the
+save_info_dict flag. The resulting <a class="reference external" href="reference-Alerts.html#save_resume_data_alert">save_resume_data_alert</a> will contain an
+<a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a> object which can be saved to disk using <a class="reference external" href="reference-Resume_Data.html#write_torrent_file()">write_torrent_file()</a>.</p>
+<p>The <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> class can be thought of as representing the info-section of a
+torrent file (the aspects defining the info-hash of the torrent). These are
+immutable features of the torrent.</p>
+<p>The <a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a> can be thought of as representing the whole torrent
+file, including the info-dictionary. This includes fields that do not define
+the <em>content</em> of the torrent. Things like trackers.</p>
+<div class="section" id="torrent-info-into">
+<h2>torrent_info::into()</h2>
+<p>The <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> class has a member function torrent_info::info(), that looks
+up arbitrary keys from the info-section of the torrent file. It can be used for
+extensions. This function is problematic because it is not thread safe. It
+relies on lazily parsing the info section, mutating the <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> object,
+even if it's <cite>const</cite>. This function has been deprecated and is discouraged from
+being used. Instead, fetch the info section via the
+<a class="reference external" href="reference-Torrent_Info.html#info_section()">torrent_info::info_section()</a> function, and parse it yourself.</p>
+</div>
+</div>
+<div class="section" id="creating-torrents">
+<h1>Creating torrents</h1>
+<p>There is a new API to create torrents. Previously the file structure and layout
+would first be defined in a <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> object then passed to a <a class="reference external" href="reference-Create_Torrents.html#create_torrent">create_torrent</a>
+object's constructor. The new API instead builds the file list as a
+std::vector&lt;lt::create_file_entry&gt;.</p>
+<p>The new API can be summarized by this example:</p>
+<pre class="code c++ literal-block">
+<span class="comment single">// recursively create a list of all files in the directory
+</span><span class="keyword">auto</span><span class="whitespace"> </span><span class="name">files</span><span class="whitespace"> </span><span class="operator">=</span><span class="whitespace"> </span><span class="name">list_files</span><span class="punctuation">(</span><span class="literal string">&quot;./my_torrent&quot;</span><span class="punctuation">);</span><span class="whitespace">
+
+</span><span class="name">create_torrent</span><span class="whitespace"> </span><span class="name function">t</span><span class="punctuation">(</span><span class="name">std</span><span class="operator">::</span><span class="name">move</span><span class="punctuation">(</span><span class="name">files</span><span class="punctuation">));</span><span class="whitespace">
+</span><span class="name">t</span><span class="punctuation">.</span><span class="name">add_tracker</span><span class="punctuation">(</span><span class="literal string">&quot;http://my.tracker.com/announce&quot;</span><span class="punctuation">);</span><span class="whitespace">
+</span><span class="name">t</span><span class="punctuation">.</span><span class="name">set_creator</span><span class="punctuation">(</span><span class="literal string">&quot;libtorrent example&quot;</span><span class="punctuation">);</span><span class="whitespace">
+
+</span><span class="comment single">// reads the files and calculates the hashes
+</span><span class="name">set_piece_hashes</span><span class="punctuation">(</span><span class="name">t</span><span class="punctuation">,</span><span class="whitespace"> </span><span class="literal string">&quot;.&quot;</span><span class="punctuation">);</span><span class="whitespace">
+
+</span><span class="name">ofstream</span><span class="whitespace"> </span><span class="name">out</span><span class="punctuation">(</span><span class="literal string">&quot;my_torrent.torrent&quot;</span><span class="punctuation">,</span><span class="whitespace"> </span><span class="name">std</span><span class="operator">::</span><span class="name">ios_base</span><span class="operator">::</span><span class="name">binary</span><span class="punctuation">);</span><span class="whitespace">
+</span><span class="name">bencode</span><span class="punctuation">(</span><span class="name">std</span><span class="operator">::</span><span class="name">ostream_iterator</span><span class="operator">&lt;</span><span class="keyword type">char</span><span class="operator">&gt;</span><span class="punctuation">(</span><span class="name">out</span><span class="punctuation">),</span><span class="whitespace"> </span><span class="name">t</span><span class="punctuation">.</span><span class="name">generate</span><span class="punctuation">());</span>
+</pre>
+<p>The main motivations are:</p>
+<ol class="arabic simple">
+<li><dl class="first docutils">
+<dt>To simplify the torrent creation logic by not conflating loading and parsing</dt>
+<dd>existing torrents with the act of creating them. The <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> object is
+primarily used for the former and has an API that's largely internal. e.g.
+it never makes sense to specify the file root when adding files to a torrent
+about to be created. The file root is computed by the hashes added later.</dd>
+</dl>
+</li>
+<li><dl class="first docutils">
+<dt>To allow further optimizations of <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a>. By being used solely for</dt>
+<dd>representing an existing torrents file layout, it can be made more space
+efficient.</dd>
+</dl>
+</li>
+</ol>
+<p>For more details, see <a class="reference external" href="reference-Create_Torrents.html#create_torrent">create_torrent</a> and <a class="reference external" href="reference-Create_Torrents.html#create_file_entry">create_file_entry</a>.</p>
+</div>
+<div class="section" id="resume-data-format">
+<h1>resume data format</h1>
+<p>The resume data format has been optimized to use less space, especially for v2
+torrents. The <tt class="docutils literal"><span class="pre">file-version</span></tt> has been bumped from <tt class="docutils literal">1</tt> to <tt class="docutils literal">2</tt> with some
+fields being serialized in a more space efficient manner.</p>
+<p>The version-1 <tt class="docutils literal">pieces</tt> field uses 8 bits per piece. 1 bit to indicate whether the piece
+had been downloaded and 1 bit to indicate whether the piece had been verified,
+in seed-mode. 6 of those bits were unused. In version-2, This field is now split
+into <tt class="docutils literal">pieces</tt> and a <tt class="docutils literal">verified</tt>, both of which are actual bitfields, one bit per piece.</p>
+<p>Likewise, for merkle trees (for v2 torrents) the version-1 <tt class="docutils literal">verified</tt> and <tt class="docutils literal">mask</tt>
+fields are encoded as text. In version-2, these have been changed to actual bitfields.</p>
+<p>A user-facing consequence is that the <a class="reference external" href="reference-Add_Torrent.html#add_torrent_params">add_torrent_params</a> class has changed
+slightly. The <tt class="docutils literal">merkle_tree_mask</tt> and <tt class="docutils literal">verified_leaf_hashes</tt> fields are now
+a sequences of <a class="reference external" href="reference-Utility.html#bitfield">bitfield</a> objects.</p>
+<p>load_resume_data() can still load the previous resume data format.</p>
+</div>
+<div class="section" id="standard-string-view">
+<h1>standard string_view</h1>
+<p>libtorrent now uses <tt class="docutils literal"><span class="pre">std::string_view</span></tt> instead of <tt class="docutils literal"><span class="pre">boost::string_view</span></tt> or <tt class="docutils literal"><span class="pre">boost::string_ref</span></tt>.
+This affects libtorrent's API to some extent.</p>
+</div>
+<div class="section" id="bump-api-version">
+<h1>bump API version</h1>
+<p>By default, functions deprecated in libtorrent 1.1 and earlier are not included
+in the build now. To enable them, build with <tt class="docutils literal"><span class="pre">deprecated-functions=1</span></tt>.</p>
+</div>
+<div class="section" id="entry-as-a-variant">
+<h1>entry as a variant</h1>
+<p>The <tt class="docutils literal">entry</tt> class (representing a node in a bencoded tree) has always had
+variant-like properties. It can hold a string, integer, list of dictionary. This
+type now derives from <tt class="docutils literal"><span class="pre">std::variant</span></tt> to provide a standard variant interface.</p>
+</div>
+<div class="section" id="session-construction">
+<h1>session construction</h1>
+<p>Previously, <tt class="docutils literal">session_flags_t</tt> could be passed directly to the <tt class="docutils literal">session</tt>
+constructor. These constructors are now deprecated in favor of the unified
+constructor taking a <tt class="docutils literal">session_params</tt> object. Flags can now be passed through
+the <tt class="docutils literal">session_params</tt> object.</p>
+</div>
+<div class="section" id="set-piece-hashes">
+<h1>set_piece_hashes()</h1>
+<p>The signature of <a class="reference external" href="reference-Create_Torrents.html#set_piece_hashes()">set_piece_hashes()</a> has changed slightly, from taking a
+<a class="reference external" href="reference-Custom_Storage.html#settings_interface">settings_interface</a> to a <a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a>. The impact of this change is expected to
+be minimal, since <a class="reference external" href="reference-Settings.html#settings_pack">settings_pack</a> implements the <a class="reference external" href="reference-Custom_Storage.html#settings_interface">settings_interface</a> and is the
+only public type doing so.</p>
+</div>
+<div class="section" id="disk-interface">
+<h1>disk_interface</h1>
+<p>The <a class="reference external" href="reference-Custom_Storage.html#disk_interface">disk_interface</a> class is a pure virtual interface implemented by disk I/O
+subsystems. Part of its interface is the <a class="reference external" href="reference-Custom_Storage.html#status_t">status_t</a> type. This type used to be an
+<tt class="docutils literal">enum class</tt>, but has been turned into a flags type in 2.1. This is primarily
+to allow reporting the oversized_file condition (which was introduced in
+2.0.6).</p>
+<p>The flags can be found in the <tt class="docutils literal"><span class="pre">lt::disk_status</span></tt> namespace.</p>
+<p>This change affects custom storage implementations.</p>
+<div class="section" id="storage-params">
+<h2>storage_params</h2>
+<p>The <a class="reference external" href="reference-Storage.html#storage_params">storage_params</a> type has two new fields indicating whether the torrent has v1
+and/or v2 hashes. this allows disk I/O subsystems to know in advance whether
+block-hashes (v2 torrents) or flat piece hashes (v1 torrents) will be required.</p>
+<p>As a consequence of <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a> representing the immutable parts of the
+torrent, the <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> class is moving towards being immutable as well. One
+step in this transition is to separate it from the torrent creation
+functionality (see <a class="reference internal" href="#creating-torrents">Creating torrents</a> above). The <a class="reference external" href="reference-Storage.html#storage_params">storage_params</a> object is
+affected by no longer receiving two <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> objects (the original and the
+ones with renamed files).</p>
+<p>Renamed files are now recorded as a separate object, <a class="reference external" href="reference-Storage.html#renamed_files">renamed_files</a>. This is an
+overlay over the <a class="reference external" href="reference-Storage.html#file_storage">file_storage</a> of the original <a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a>.</p>
+<p>Asking a <a class="reference external" href="reference-Torrent_Handle.html#torrent_handle">torrent_handle</a> for the underlying torrent file (<a class="reference external" href="reference-Torrent_Info.html#torrent_info">torrent_info</a>) will
+not return a torrent whose file list represents renamed files. It will have the
+original file names in it. The resume data will contain renamed files.</p>
+</div>
+</div>
+
+    </div>
+    </div>
+    <div id="gradient"></div>
+    <div id="filler">
+    <div id="footer">
+    <div><a href="index.html">home</a></div>
+    <div><a href="https://blog.libtorrent.org">blog</a></div>
+    <div><a href="utp.html">uTP</a></div>
+    <div><a href="https://sourceforge.net/projects/libtorrent/files/libtorrent/">download</a></div>
+    <div><a href="reference.html">documentation</a></div>
+    <div><a href="dht_store.html">DHT put extension</a></div>
+    <div><a href="python_binding.html">python bindings</a></div>
+    <div><a href="features-ref.html">features</a></div>
+    <div><a href="dht_sec.html">DHT security extension</a></div>
+    <div><a href="https://sourceforge.net/p/libtorrent/mailman/libtorrent-discuss/">mailing list archive</a></div>
+    <div><a href="contributing.html">contributing</a></div>
+    <div><a href="streaming.html">streaming</a></div>
+    <div><a href="https://github.com/arvidn/libtorrent/issues">report a bug</a></div>
+    <div><a href="building.html">building</a></div>
+    <div><a href="bittorrent.pdf">bittorrent slides</a></div>
+    </div>
+	</div>
+
+</div>
+</body>
+</html>

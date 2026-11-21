@@ -1,0 +1,13 @@
+[package]
+name = "realgame-torrent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "rp_lt"
+
+[dependencies]
+anyhow = "1"
+url = "2"
+
+[build-dependencies]
+cc = "1"

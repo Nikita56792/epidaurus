@@ -1,0 +1,15 @@
+[package]
+name = "realgame-audiodec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+realgame-types = { path = "../types" }
+realgame-ffmpeg = { path = "../ffmpeg" }
+realgame-demux = { path = "../demux" }
+truehd = { path = "vendor/truehd" }
+oamd = "0.1.0"
+
+[build-dependencies]
+cc = "1"
