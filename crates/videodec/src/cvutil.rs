@@ -30,6 +30,9 @@ extern "C" {
     static kCVImageBufferChromaLocationBottomFieldKey: CFStringRef;
     static kCVImageBufferMasteringDisplayColorVolumeKey: CFStringRef;
     static kCVImageBufferContentLightLevelInfoKey: CFStringRef;
+    static kCVImageBufferPixelAspectRatioKey: CFStringRef;
+    static kCVImageBufferPixelAspectRatioHorizontalSpacingKey: CFStringRef;
+    static kCVImageBufferPixelAspectRatioVerticalSpacingKey: CFStringRef;
 
     static kCVImageBufferColorPrimaries_ITU_R_709_2: CFStringRef;
     static kCVImageBufferColorPrimaries_EBU_3213: CFStringRef;
@@ -86,6 +89,7 @@ extern "C" {
     pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: PixelBuf, plane: usize) -> usize;
     pub fn CVPixelBufferGetBaseAddress(pb: PixelBuf) -> *mut c_void;
     pub fn CVPixelBufferGetBytesPerRow(pb: PixelBuf) -> usize;
+    pub fn CVPixelBufferGetPixelFormatType(pb: PixelBuf) -> u32;
 }
 
 #[link(name = "VideoToolbox", kind = "framework")]
@@ -208,6 +212,9 @@ pub fn apply_color(pb: PixelBuf, c: &ColorTags) {
                 s(v),
                 PROPAGATE,
             );
+        } else {
+            CVBufferRemoveAttachment(pb, kCVImageBufferChromaLocationTopFieldKey);
+            CVBufferRemoveAttachment(pb, kCVImageBufferChromaLocationBottomFieldKey);
         }
         if let Some(m) = c.mastering {
             // SMPTE ST 2086 / HEVC SEI layout: G, B, R primaries, white point
@@ -234,6 +241,8 @@ pub fn apply_color(pb: PixelBuf, c: &ColorTags) {
                 data.as_CFTypeRef(),
                 PROPAGATE,
             );
+        } else {
+            CVBufferRemoveAttachment(pb, kCVImageBufferMasteringDisplayColorVolumeKey);
         }
         if let Some((cll, fall)) = c.cll {
             let mut b = Vec::with_capacity(4);
@@ -246,6 +255,26 @@ pub fn apply_color(pb: PixelBuf, c: &ColorTags) {
                 data.as_CFTypeRef(),
                 PROPAGATE,
             );
+        } else {
+            CVBufferRemoveAttachment(pb, kCVImageBufferContentLightLevelInfoKey);
+        }
+    }
+}
+
+/// Attach non-square pixel aspect ratio so AVPictureInPictureController and
+/// CoreVideo format descriptions size anamorphic videos accurately.
+pub fn apply_sar(pb: PixelBuf, num: i32, den: i32) {
+    unsafe {
+        if num > 0 && den > 0 && num != den {
+            let k_h = CFString::wrap_under_get_rule(kCVImageBufferPixelAspectRatioHorizontalSpacingKey as _);
+            let k_v = CFString::wrap_under_get_rule(kCVImageBufferPixelAspectRatioVerticalSpacingKey as _);
+            let dict = CFDictionary::from_CFType_pairs(&[
+                (k_h, CFNumber::from(num)),
+                (k_v, CFNumber::from(den)),
+            ]);
+            CVBufferSetAttachment(pb, kCVImageBufferPixelAspectRatioKey, dict.as_CFTypeRef(), PROPAGATE);
+        } else {
+            CVBufferRemoveAttachment(pb, kCVImageBufferPixelAspectRatioKey);
         }
     }
 }

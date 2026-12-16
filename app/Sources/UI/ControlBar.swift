@@ -9,7 +9,7 @@ struct ControlBar: View {
     private enum Density { case full, medium, compact }
 
     var body: some View {
-        let barWidth = min(max(width * 0.62, 520), 720, max(width - 24, 300))
+        let barWidth = min(max(width * 0.62, 520), 720, max(width - 16, 180))
         let inner = barWidth - 32
         // Widths each density needs: 2 × widest side group + transport + gaps.
         let density: Density = inner >= 552 ? .full : inner >= 480 ? .medium : .compact
@@ -73,7 +73,7 @@ struct ControlBar: View {
         .glassPanel(cornerRadius: 14)
         .shadow(color: .black.opacity(0.25), radius: 16, y: 4)
         .onHover { inside in
-            if inside { player.revealControls() }
+            player.isHoveringControls = inside
         }
     }
 
@@ -127,6 +127,7 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(help)
+        .accessibilityLabel(help.isEmpty ? symbol : help)
     }
 }
 
@@ -149,10 +150,12 @@ private struct VolumeControl: View {
         HStack(spacing: 6) {
             IconButton(symbol: symbol, size: 12, help: "Без звука (M)") { player.toggleMute() }
             if sliderWidth > 0 {
-                Slider(value: Binding(get: { player.muted ? 0 : player.volume }, set: { player.setVolume($0) }), in: 0...1)
-                    .controlSize(.mini)
-                    .tint(.white)
-                    .frame(width: sliderWidth)
+                Slider(value: Binding(get: { player.muted ? 0 : player.volume }, set: { player.setVolume($0) }), in: 0...1) { editing in
+                    player.isDraggingVolume = editing
+                }
+                .controlSize(.mini)
+                .tint(.white)
+                .frame(width: sliderWidth)
             }
         }
     }
@@ -171,10 +174,11 @@ struct SeekBar: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
+            let hasDur = player.duration > 0.01
             let dur = max(player.duration, 0.001)
             let value = dragValue ?? player.position
-            let frac = CGFloat(min(max(value / dur, 0), 1))
-            let active = hoverX != nil || dragValue != nil
+            let frac = hasDur ? CGFloat(min(max(value / dur, 0), 1)) : 0
+            let active = hasDur && (hoverX != nil || dragValue != nil)
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.22)).frame(height: active ? 5 : 3)
                 if let t = player.torrent {
@@ -217,6 +221,7 @@ struct SeekBar: View {
             }
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
+                    guard w > 0 else { return }
                     player.isScrubbing = true
                     let t = Double(min(max(g.location.x / w, 0), 1)) * dur
                     dragValue = t
@@ -227,6 +232,7 @@ struct SeekBar: View {
                     if let t = dragValue { player.seek(to: t, exact: true) }
                     dragValue = nil
                     player.isScrubbing = false
+                    player.scheduleHide()
                 })
             .animation(.easeOut(duration: 0.12), value: active)
         }

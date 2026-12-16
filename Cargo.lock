@@ -483,6 +483,7 @@ name = "realgame-videodec"
 version = "0.2.0"
 dependencies = [
  "bindgen",
+ "cc",
  "core-foundation",
  "realgame-demux",
  "realgame-ffmpeg",

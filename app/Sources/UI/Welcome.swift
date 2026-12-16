@@ -71,10 +71,17 @@ private struct RecentRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 28, height: 28)
+                if url.isFileURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "globe").font(.system(size: 18)).frame(width: 28, height: 28).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 13)).lineLimit(1)
-                    Text(url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    Text(url.isFileURL ? url.deletingPathExtension().lastPathComponent : (url.host ?? url.absoluteString))
+                        .font(.system(size: 13)).lineLimit(1)
+                    Text(url.isFileURL
+                         ? url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+                         : url.absoluteString)
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 0)

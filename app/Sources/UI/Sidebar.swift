@@ -22,8 +22,8 @@ struct Sidebar: View {
                     case .playlist: PlaylistTab(player: player)
                     }
                 }
+                .frame(width: Sidebar.width - 28, alignment: .leading)
                 .padding(14)
-                .frame(width: Sidebar.width, alignment: .leading)
             }
             .scrollIndicators(.never)
         }
@@ -158,7 +158,10 @@ private struct VideoTab: View {
                 if v.fps > 0 { InfoRow(label: "Частота кадров", value: fpsString(v.fps) + " к/с") }
                 InfoRow(label: "Глубина цвета", value: "\(v.bitDepth) бит")
                 InfoRow(label: "Динамический диапазон", value: (player.hdr != .sdr ? player.hdr : v.hdr).label ?? "SDR")
-                if v.doviProfile >= 0 { InfoRow(label: "Dolby Vision", value: "профиль \(v.doviProfile)") }
+                if v.doviProfile >= 0 {
+                    let suffix = v.doviProfile == 5 ? " (IPTPQc2 · Metal)" : ""
+                    InfoRow(label: "Dolby Vision", value: "профиль \(v.doviProfile)\(suffix)")
+                }
                 if let hw = player.hardwareDecoding {
                     InfoRow(label: "Декодирование", value: hw ? "аппаратное (VideoToolbox)" : "программное")
                 }
@@ -170,10 +173,6 @@ private struct VideoTab: View {
                 if let s = player.window?.screen, s.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 {
                     InfoRow(label: "HDR (EDR)", value: String(format: "запас яркости ×%.1f", s.maximumPotentialExtendedDynamicRangeColorComponentValue))
                 }
-            }
-            if v.doviProfile == 5 {
-                Text("Dolby Vision профиль 5 не имеет совместимого базового слоя: цвета могут отображаться неверно.")
-                    .font(.system(size: 11)).foregroundStyle(.orange)
             }
         }
         SidebarSection(title: "Соотношение сторон") {

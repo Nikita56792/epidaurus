@@ -8,16 +8,33 @@ Below is the inventory of third-party libraries, models, and measurement data us
 
 | Component | Version / Source | License | How Used |
 |---|---|---|---|
-| **FFmpeg** (`libavformat`, `libavcodec`, `libavutil`, `libswscale`, `libswresample`) | 9.x (Homebrew `ffmpeg`, built with `--enable-gpl --enable-version3`) | **GPL-3.0-or-later** | Demuxing, audio/video/subtitle decoding, resampling |
+| **FFmpeg** (`libavformat`, `libavcodec`, `libavutil`, `libswscale`, `libswresample`) | 9.0.2 (custom playback-only build via `crates/ffmpeg/third_party/build-ffmpeg.sh`, `--disable-gpl --disable-nonfree --enable-version3 --enable-shared`) | **LGPL-3.0-or-later** | Dynamically linked (`.dylib`) for demuxing, audio/video/subtitle decoding, scaling, and resampling |
+| **dav1d** | Homebrew `dav1d` | **BSD-2-Clause** | AV1 software decoding (linked by LGPL FFmpeg) |
+| **Opus** | Homebrew `opus` | **BSD-3-Clause** | Opus audio decoding (linked by LGPL FFmpeg) |
 | **truehd** (vendored in `crates/audiodec/vendor/truehd`) | 0.7.2 | **Apache-2.0** | TrueHD bitstream & spatial object decoding (`crates/audiodec/vendor/truehd/LICENSE`) |
 | **oamd** | 0.1.0 (crates.io) | **Apache-2.0** | Object Audio Metadata parsing |
 | **libtorrent-rasterbar** (vendored in `crates/torrent/third_party`) | 2.1.2 (Arvid Norberg) | **BSD-3-Clause** | BitTorrent streaming engine (statically linked) |
-| **libdatachannel** & **libjuice** (bundled with libtorrent WebRTC) | bundled in `crates/torrent/third_party` | **MPL-2.0** | WebTorrent / WebRTC transport |
-| **usrsctp** & **libsrtp** (bundled with libtorrent WebRTC) | bundled in `crates/torrent/third_party` | **BSD-3-Clause** | SCTP/SRTP for WebRTC |
-| **Boost** | Homebrew `boost` | **BSL-1.0** | Build/header dependency for libtorrent |
-| **OpenSSL** | 4.x (Homebrew `openssl@4`) | **Apache-2.0** | TLS / MSE peer encryption for libtorrent |
+| **libdatachannel** & **libjuice** (bundled with libtorrent WebRTC) | bundled in `crates/torrent/third_party` | **MPL-2.0** | WebTorrent / WebRTC transport (file-level weak copyleft; compatible with Larger Works under MPL-2.0 §3.3) |
+| **usrsctp** (bundled with libtorrent WebRTC) | bundled in `crates/torrent/third_party` | **BSD-3-Clause** | SCTP for WebRTC |
+| **Boost** | Homebrew `boost` | **BSL-1.0** | Header-only build dependency for libtorrent |
+| **OpenSSL** | 4.x (Homebrew `openssl@4`) | **Apache-2.0** | TLS 1.3 / HTTPS (FFmpeg) and MSE peer encryption (libtorrent) |
 | **Fraunhofer VVdeC** | Homebrew `vvdec` (optional) | **BSD-3-Clause-Clear** | H.266/VVC software decoding (note: no patent grant) |
 | **ONNX Runtime** | Homebrew `onnxruntime` (optional) | **MIT** | Neural inference for Stereo → 3D AI upmixing |
+
+## Transitive Native Dependencies (Embedded in `--bundle` Releases)
+
+When building a portable bundle with `app/build.sh --bundle`, zero GPL libraries are included. Only the following permissive & weak-copyleft dynamic libraries are copied into `Contents/Frameworks/`:
+
+| Component | License | Notes |
+|---|---|---|
+| **FFmpeg** (`libavformat`, `libavcodec`, `libavutil`, `libswscale`, `libswresample`) | **LGPL-3.0-or-later** | Dynamically linked (`.dylib`); users may replace the FFmpeg `.dylib` files per LGPL-3.0 §4 |
+| **dav1d** | **BSD-2-Clause** | AV1 software decoder |
+| **Opus** | **BSD-3-Clause** | Opus audio decoder |
+| **OpenSSL** (`libssl`, `libcrypto`) | **Apache-2.0** | TLS 1.3 / HTTPS / BitTorrent encryption |
+| **VVdeC** (optional) | **BSD-3-Clause-Clear** | H.266/VVC decoder (no express patent grant) |
+| **ONNX Runtime** (optional) | **MIT** | Neural inference runtime |
+| **Abseil** (`abseil-cpp`), **ONNX** | **Apache-2.0** | ONNX Runtime dependencies |
+| **Protobuf**, **RE2** | **BSD-3-Clause** | ONNX Runtime dependencies |
 
 ## Optional Downloadable Models & Acoustic Data
 

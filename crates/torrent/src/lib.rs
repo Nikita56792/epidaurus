@@ -435,6 +435,18 @@ impl Engine {
         Some(s)
     }
 
+    /// Cached single file entry without triggering a full libtorrent status RPC.
+    pub fn file_entry(&self, id: u32, index: usize) -> Option<FileEntry> {
+        let files = self.files(id)?;
+        let f = files.get(index)?;
+        let root = common_root(&files);
+        let name = match &root {
+            Some(r) => f.path[r.len() + 1..].to_string(),
+            None => f.path.clone(),
+        };
+        Some(FileEntry { is_media: is_media(&name) && !f.pad, size: f.size, name })
+    }
+
     /// Download only `file`.
     pub fn select(&self, id: u32, file: usize) -> Result<()> {
         let lt_id = self.lt_id(id)?;
@@ -542,10 +554,14 @@ impl TorrentReader {
         self.piece_of(self.size.max(1) - 1)
     }
 
-    /// Keep `WINDOW_BYTES` after the read position time-critical; a jump
-    /// (seek) re-focuses priorities on the new position.
+    /// Keep only the immediate front pieces time-critical so libtorrent can
+    /// saturate all peers sequentially across the rest of the file instead of
+    /// thrashing in time-critical endgame mode across a huge deadline window.
     fn update_window(&mut self, cur: i64) {
-        let w = (WINDOW_BYTES / self.plen).clamp(4, 64) as i64;
+        // At most ~16 MB (or 2..=6 pieces) get time-critical deadlines;
+        // sequential_download + set_sequential_range(cur) handle the rest at
+        // full multi-peer speed.
+        let w = ((WINDOW_BYTES / 2) / self.plen).clamp(2, 6) as i64;
         let jumped = match self.win {
             Some((lo, hi)) => cur < lo || cur > hi,
             None => true,
@@ -557,7 +573,7 @@ impl TorrentReader {
                 ffi::rplt_focus(lt, id, self.file, self.pos as i64);
             }
             for &p in &self.tail {
-                unsafe { ffi::rplt_deadline(lt, id, p as i32, 300) };
+                unsafe { ffi::rplt_deadline(lt, id, p as i32, 400) };
             }
             cur
         } else {
@@ -565,8 +581,12 @@ impl TorrentReader {
         };
         let end = (cur + w).min(self.last_piece() + 1);
         while hi < end {
-            // the piece being read now is due at once, later ones staggered
-            unsafe { ffi::rplt_deadline(lt, id, hi as i32, ((hi - cur) * 150) as i32) };
+            // Skip setting deadlines on pieces we already have so the picker
+            // stays in full-speed parallel sequential mode when buffered ahead.
+            let have = unsafe { ffi::rplt_have(lt, id, hi as i32) };
+            if have == 0 {
+                unsafe { ffi::rplt_deadline(lt, id, hi as i32, ((hi - cur) * 500) as i32) };
+            }
             hi += 1;
         }
         self.win = Some((cur, hi.max(cur)));
@@ -619,7 +639,28 @@ impl TorrentReader {
             ReadError::Io(e)
         };
         if self.fh.is_none() {
-            self.fh = Some(File::open(&self.path).map_err(|e| fail("open", e))?);
+            let mut tries = 0;
+            loop {
+                match File::open(&self.path) {
+                    Ok(f) => {
+                        self.fh = Some(f);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && tries < 25 => {
+                        if abort() {
+                            return Err(ReadError::Aborted);
+                        }
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => {
+                        if abort() {
+                            return Err(ReadError::Aborted);
+                        }
+                        return Err(fail("open", e));
+                    }
+                }
+            }
         }
         self.fh.as_ref().unwrap().read_exact_at(&mut buf[..n], self.pos).map_err(|e| fail("read", e))?;
         self.pos += n as u64;
@@ -651,7 +692,16 @@ impl TorrentReader {
 
 impl Drop for TorrentReader {
     fn drop(&mut self) {
-        unsafe { ffi::rplt_clear_deadlines(self.lt.0, self.lt_id) };
+        // Reset only the deadlines belonging to this reader's window and tail,
+        // never wiping deadlines belonging to a newly opened file in the same torrent.
+        if let Some((lo, hi)) = self.win.take() {
+            for p in lo..hi {
+                unsafe { ffi::rplt_reset_deadline(self.lt.0, self.lt_id, p as i32) };
+            }
+        }
+        for p in std::mem::take(&mut self.tail) {
+            unsafe { ffi::rplt_reset_deadline(self.lt.0, self.lt_id, p as i32) };
+        }
     }
 }
 

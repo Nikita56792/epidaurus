@@ -1,16 +1,35 @@
 use std::env;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn main() {
-    let prefix =
-        env::var("REALGAME_FFMPEG_PREFIX").unwrap_or_else(|_| "/opt/homebrew".to_string());
-    let include = format!("{prefix}/include");
+    let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let default_prefix = dir.join("third_party/install");
+    println!("cargo:rerun-if-changed=third_party/build-ffmpeg.sh");
+    println!("cargo:rerun-if-env-changed=REALGAME_FFMPEG_PREFIX");
 
-    println!("cargo:rustc-link-search=native={prefix}/lib");
+    let prefix = match env::var("REALGAME_FFMPEG_PREFIX") {
+        Ok(p) if !p.is_empty() => PathBuf::from(p),
+        _ => {
+            if !default_prefix.join("lib/libavformat.dylib").exists() {
+                let ok = Command::new(dir.join("third_party/build-ffmpeg.sh"))
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                assert!(
+                    ok,
+                    "building LGPL FFmpeg failed (needs clang, make, pkg-config, dav1d, opus, openssl)"
+                );
+            }
+            default_prefix
+        }
+    };
+    let include = prefix.join("include");
+
+    println!("cargo:rustc-link-search=native={}", prefix.join("lib").display());
     for lib in ["avformat", "avcodec", "avutil", "swscale", "swresample"] {
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
-    println!("cargo:rerun-if-env-changed=REALGAME_FFMPEG_PREFIX");
 
     let wrapper = r#"
 #include <libavformat/avformat.h>
@@ -43,7 +62,7 @@ fn main() {
 
     let bindings = bindgen::Builder::default()
         .header_contents("wrapper.h", wrapper)
-        .clang_arg(format!("-I{include}"))
+        .clang_arg(format!("-I{}", include.display()))
         .clang_arg("-isysroot".to_string())
         .clang_arg(sdk.clone())
         .clang_arg("-Wno-everything")

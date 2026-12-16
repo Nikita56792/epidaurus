@@ -5,6 +5,7 @@
 //! its colour description and HDR metadata.
 
 mod cvutil;
+mod dovi;
 #[cfg(have_vvdec)]
 mod vvdec;
 
@@ -70,6 +71,9 @@ pub struct VideoDecoder {
     stream_hdr: HdrKind,
     hw_wanted: bool,
     last_hw: bool,
+    /// Lazy Metal GPU Dolby Vision Profile 5 (IPTPQc2) RPU processor.
+    dovi: Option<dovi::DoviProcessor>,
+    dovi_init_failed: bool,
     /// H.266/VVC: Fraunhofer VVdeC instead of FFmpeg.
     #[cfg(have_vvdec)]
     vv: Option<vvdec::VvcDecoder>,
@@ -109,6 +113,8 @@ impl VideoDecoder {
                     stream_hdr,
                     hw_wanted: false,
                     last_hw: false,
+                    dovi: None,
+                    dovi_init_failed: false,
                     #[cfg(have_vvdec)]
                     vv: Some(vv),
                 });
@@ -175,6 +181,13 @@ impl VideoDecoder {
                 return Err(av_error("cannot open video decoder", ret));
             }
             let frame = av_frame_alloc();
+            if frame.is_null() {
+                avcodec_free_context(&mut ctx);
+                if !hw_device.is_null() {
+                    av_buffer_unref(&mut hw_device);
+                }
+                return Err(MediaError::new("av_frame_alloc failed"));
+            }
             Ok(VideoDecoder {
                 ctx,
                 frame,
@@ -184,6 +197,8 @@ impl VideoDecoder {
                 stream_hdr,
                 hw_wanted: !hw_device.is_null(),
                 last_hw: false,
+                dovi: None,
+                dovi_init_failed: false,
                 #[cfg(have_vvdec)]
                 vv: None,
             })
@@ -249,7 +264,7 @@ impl VideoDecoder {
     }
 
     unsafe fn wrap(&mut self, f: &AVFrame) -> MediaResult<VideoFrame> {
-        let pb: PixelBuf = if f.format == AVPixelFormat_AV_PIX_FMT_VIDEOTOOLBOX {
+        let mut pb: PixelBuf = if f.format == AVPixelFormat_AV_PIX_FMT_VIDEOTOOLBOX {
             let pb = f.data[3] as PixelBuf;
             if pb.is_null() {
                 return Err(MediaError::new("VideoToolbox frame without pixel buffer"));
@@ -261,8 +276,58 @@ impl VideoDecoder {
             self.last_hw = false;
             self.conv.convert(f)?
         };
-        let (tags, hdr) = color_tags(f, self.stream_hdr);
+        let (mut tags, mut hdr) = color_tags(f, self.stream_hdr);
+        if let Some(sd) = frame_side(f, AVFrameSideDataType_AV_FRAME_DATA_DOVI_METADATA) {
+            if let Some(meta) = dovi::validate_meta(sd.data, sd.size) {
+                if dovi::needs_ipt_reshape(meta) {
+                    if self.dovi.is_none() && !self.dovi_init_failed {
+                        self.dovi = dovi::DoviProcessor::new();
+                        if self.dovi.is_none() {
+                            self.dovi_init_failed = true;
+                        }
+                    }
+                    if let Some(proc) = self.dovi.as_mut() {
+                        let (params, dm) = dovi::extract_params(meta, tags.chroma);
+                        if let Some(converted) = proc.process(pb, &params) {
+                            CFRelease(pb as *const c_void);
+                            pb = converted;
+                            tags.primaries = Primaries::Bt2020;
+                            tags.transfer = Transfer::Pq;
+                            tags.matrix = Matrix::Bt2020;
+                            tags.chroma = Some(ChromaLoc::Center);
+                            if tags.mastering.is_none() {
+                                tags.mastering = dm.mastering;
+                            }
+                            if tags.cll.is_none() {
+                                tags.cll = dm.cll;
+                            }
+                            hdr = HdrKind::DolbyVision;
+                        } else {
+                            // Do not display raw unreshaped IPTPQc2 pixels as SDR (purple/green flash).
+                            CFRelease(pb as *const c_void);
+                            return Err(MediaError::new("Dolby Vision Profile 5 Metal reshape failed"));
+                        }
+                    }
+                }
+            }
+        }
+        let pb_fmt = CVPixelBufferGetPixelFormatType(pb);
+        if pb_fmt == PIX_BGRA || pb_fmt == fourcc(b"b64a") {
+            tags.matrix = Matrix::Rgb;
+            tags.chroma = None;
+        }
         apply_color(pb, &tags);
+        let sar_num = if f.sample_aspect_ratio.num > 0 && f.sample_aspect_ratio.den > 0 {
+            f.sample_aspect_ratio.num
+        } else {
+            1
+        };
+        let sar_den = if f.sample_aspect_ratio.num > 0 && f.sample_aspect_ratio.den > 0 {
+            f.sample_aspect_ratio.den
+        } else {
+            1
+        };
+        apply_sar(pb, sar_num, sar_den);
         let tb = av_q2d((*self.ctx).pkt_timebase);
         let ts = if f.best_effort_timestamp != AV_NOPTS_VALUE {
             f.best_effort_timestamp
@@ -542,7 +607,10 @@ impl SwConverter {
         let pb = pool
             .create()
             .ok_or_else(|| MediaError::new("CVPixelBuffer allocation failed"))?;
-        CVPixelBufferLockBaseAddress(pb, 0);
+        if CVPixelBufferLockBaseAddress(pb, 0) != 0 {
+            CFRelease(pb as *const c_void);
+            return Err(MediaError::new("CVPixelBufferLockBaseAddress failed"));
+        }
         let ok = match (f.format, out_fmt) {
             (
                 AVPixelFormat_AV_PIX_FMT_YUV420P | AVPixelFormat_AV_PIX_FMT_YUVJ420P,
@@ -553,7 +621,7 @@ impl SwConverter {
             }
             (AVPixelFormat_AV_PIX_FMT_NV12, PIX_420V | PIX_420F) => {
                 copy_plane(f.data[0], f.linesize[0], pb, 0, w, h);
-                copy_plane(f.data[1], f.linesize[1], pb, 1, w, h.div_ceil(2));
+                copy_plane(f.data[1], f.linesize[1], pb, 1, w.div_ceil(2) * 2, h.div_ceil(2));
                 true
             }
             (AVPixelFormat_AV_PIX_FMT_YUV420P10LE, PIX_X420 | PIX_XF20) => {
@@ -562,10 +630,10 @@ impl SwConverter {
             }
             (AVPixelFormat_AV_PIX_FMT_P010LE, PIX_X420 | PIX_XF20) => {
                 copy_plane(f.data[0], f.linesize[0], pb, 0, w * 2, h);
-                copy_plane(f.data[1], f.linesize[1], pb, 1, w * 2, h.div_ceil(2));
+                copy_plane(f.data[1], f.linesize[1], pb, 1, w.div_ceil(2) * 4, h.div_ceil(2));
                 true
             }
-            _ => self.sws(f, pb, w, h, sws_fmt, out_fmt == PIX_BGRA),
+            _ => self.sws(f, pb, w, h, sws_fmt, out_fmt == PIX_BGRA, full),
         };
         CVPixelBufferUnlockBaseAddress(pb, 0);
         if !ok {
@@ -583,6 +651,7 @@ impl SwConverter {
         h: usize,
         dst: AVPixelFormat,
         packed: bool,
+        full: bool,
     ) -> bool {
         self.sws = sws_getCachedContext(
             self.sws,
@@ -600,6 +669,15 @@ impl SwConverter {
         if self.sws.is_null() {
             return false;
         }
+        let cs = match f.colorspace {
+            AVColorSpace_AVCOL_SPC_BT2020_NCL | AVColorSpace_AVCOL_SPC_BT2020_CL => SWS_CS_BT2020,
+            AVColorSpace_AVCOL_SPC_BT470BG | AVColorSpace_AVCOL_SPC_SMPTE170M => SWS_CS_ITU601,
+            AVColorSpace_AVCOL_SPC_SMPTE240M => SWS_CS_SMPTE240M,
+            _ => SWS_CS_ITU709,
+        } as i32;
+        let tbl = sws_getCoefficients(cs);
+        let range = if full { 1 } else { 0 };
+        let _ = sws_setColorspaceDetails(self.sws, tbl, range, tbl, range, 0, 1 << 16, 1 << 16);
         let mut dd = [ptr::null_mut::<u8>(); 4];
         let mut dl = [0i32; 4];
         if packed {

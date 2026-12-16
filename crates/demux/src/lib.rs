@@ -154,8 +154,12 @@ unsafe impl Sync for CodecPar {}
 impl CodecPar {
     fn copy_from(src: *const AVCodecParameters) -> MediaResult<Self> {
         unsafe {
-            let p = avcodec_parameters_alloc();
-            if p.is_null() || avcodec_parameters_copy(p, src) < 0 {
+            let mut p = avcodec_parameters_alloc();
+            if p.is_null() {
+                return Err(MediaError::new("avcodec_parameters_alloc failed"));
+            }
+            if avcodec_parameters_copy(p, src) < 0 {
+                avcodec_parameters_free(&mut p);
                 return Err(MediaError::new("avcodec_parameters_copy failed"));
             }
             Ok(CodecPar(p))
@@ -488,10 +492,11 @@ unsafe fn describe_stream(st: *mut AVStream) -> MediaResult<StreamInfo> {
 
 pub struct Demuxer {
     ctx: *mut AVFormatContext,
-    /// Boxed so its address stays stable for the interrupt callback.
-    interrupt: Box<Arc<AtomicBool>>,
-    /// Custom byte source (torrents); its AVIOContext is ours to free.
-    io: Option<(Box<io::IoCtx>, *mut AVIOContext)>,
+    /// Raw pointer owned via Box::into_raw so FFmpeg's `opaque` pointer never
+    /// aliases a moved `Box<T>` (avoids LLVM `noalias` UB).
+    interrupt: *mut Arc<AtomicBool>,
+    /// Custom byte source (torrents); its AVIOContext and raw IoCtx are ours to free.
+    io: Option<(*mut io::IoCtx, *mut AVIOContext)>,
     streams: Vec<StreamInfo>,
     chapters: Vec<Chapter>,
     pub duration: f64,
@@ -516,8 +521,13 @@ impl Drop for Demuxer {
     fn drop(&mut self) {
         unsafe {
             avformat_close_input(&mut self.ctx);
-            if let Some((_, pb)) = self.io.take() {
+            if let Some((io_ptr, pb)) = self.io.take() {
                 io::free(pb);
+                drop(Box::from_raw(io_ptr));
+            }
+            if !self.interrupt.is_null() {
+                drop(Box::from_raw(self.interrupt));
+                self.interrupt = ptr::null_mut();
             }
         }
     }
@@ -549,22 +559,26 @@ impl Demuxer {
             if ctx.is_null() {
                 return Err(MediaError::new("avformat_alloc_context failed"));
             }
-            let interrupt = Box::new(interrupt);
+            let interrupt_ptr = Box::into_raw(Box::new(interrupt));
             (*ctx).interrupt_callback.callback = Some(interrupt_cb);
-            (*ctx).interrupt_callback.opaque = &*interrupt as *const Arc<AtomicBool> as *mut c_void;
+            (*ctx).interrupt_callback.opaque = interrupt_ptr as *mut c_void;
 
+            let mut io_ptr: *mut io::IoCtx = ptr::null_mut();
             let mut pb: *mut AVIOContext = ptr::null_mut();
-            if let Some(io) = io.as_mut() {
-                pb = io.alloc();
+            if let Some(io_box) = io.take() {
+                io_ptr = Box::into_raw(io_box);
+                pb = (*io_ptr).alloc();
                 if pb.is_null() {
                     avformat_free_context(ctx);
+                    drop(Box::from_raw(io_ptr));
+                    drop(Box::from_raw(interrupt_ptr));
                     return Err(MediaError::new("avio_alloc_context failed"));
                 }
                 (*ctx).pb = pb;
             }
 
             let mut opts: *mut AVDictionary = ptr::null_mut();
-            let is_net = io.is_none() && url.contains("://") && !url.starts_with("file://");
+            let is_net = io_ptr.is_null() && url.contains("://") && !url.starts_with("file://");
             if is_net {
                 let set = |o: &mut *mut AVDictionary, k: &str, v: &str| {
                     let k = CString::new(k).unwrap();
@@ -580,12 +594,20 @@ impl Demuxer {
             av_dict_free(&mut opts);
             if ret < 0 {
                 io::free(pb);
+                if !io_ptr.is_null() {
+                    drop(Box::from_raw(io_ptr));
+                }
+                drop(Box::from_raw(interrupt_ptr));
                 return Err(av_error("cannot open", ret));
             }
             let ret = avformat_find_stream_info(ctx, ptr::null_mut());
             if ret < 0 {
                 avformat_close_input(&mut ctx);
                 io::free(pb);
+                if !io_ptr.is_null() {
+                    drop(Box::from_raw(io_ptr));
+                }
+                drop(Box::from_raw(interrupt_ptr));
                 return Err(av_error("cannot read stream info", ret));
             }
 
@@ -600,6 +622,10 @@ impl Demuxer {
                     Err(e) => {
                         avformat_close_input(&mut ctx);
                         io::free(pb);
+                        if !io_ptr.is_null() {
+                            drop(Box::from_raw(io_ptr));
+                        }
+                        drop(Box::from_raw(interrupt_ptr));
                         return Err(e);
                     }
                 }
@@ -636,8 +662,8 @@ impl Demuxer {
                 title: dict_get((*ctx).metadata, "title"),
                 bit_rate: (*ctx).bit_rate,
                 ctx,
-                interrupt,
-                io: io.map(|io| (io, pb)),
+                interrupt: interrupt_ptr,
+                io: if io_ptr.is_null() { None } else { Some((io_ptr, pb)) },
                 streams,
                 chapters,
                 duration,
@@ -694,13 +720,13 @@ impl Demuxer {
             let ret = av_read_frame(self.ctx, pkt);
             if ret < 0 {
                 av_packet_free(&mut pkt);
-                if let Some((io, pb)) = self.io.as_mut() {
-                    if io.aborted {
+                if let Some((io_ptr, pb)) = self.io {
+                    if (*io_ptr).aborted {
                         // A seek is pending: forget the aborted read so the
                         // context is usable again after seeking.
-                        io.aborted = false;
-                        (**pb).error = 0;
-                        (**pb).eof_reached = 0;
+                        (*io_ptr).aborted = false;
+                        (*pb).error = 0;
+                        (*pb).eof_reached = 0;
                         return Err(MediaError::new(INTERRUPTED));
                     }
                 }
@@ -718,11 +744,22 @@ impl Demuxer {
     /// Seek to the keyframe at or before `seconds` (media time).
     pub fn seek(&mut self, seconds: f64) -> MediaResult<()> {
         unsafe {
-            if let Some((io, pb)) = self.io.as_mut() {
-                io.aborted = false;
-                (**pb).error = 0;
-                (**pb).eof_reached = 0;
+            if let Some((io_ptr, pb)) = self.io {
+                (*io_ptr).aborted = false;
+                (*pb).error = 0;
+                (*pb).eof_reached = 0;
             }
+            let check_aborted = |io: Option<(*mut io::IoCtx, *mut AVIOContext)>| -> bool {
+                if let Some((io_ptr, pb)) = io {
+                    if (*io_ptr).aborted {
+                        (*io_ptr).aborted = false;
+                        (*pb).error = 0;
+                        (*pb).eof_reached = 0;
+                        return true;
+                    }
+                }
+                false
+            };
             // Formats without an index (MPEG-PS/TS, raw streams) seek by
             // bisecting timestamps and can land after the target; back off so
             // the decoder can roll forward to the exact frame.
@@ -732,14 +769,19 @@ impl Demuxer {
             let ts = (((seconds - margin).max(0.0) + self.start_time) * AV_TIME_BASE as f64) as i64;
             let mut ret = avformat_seek_file(self.ctx, -1, i64::MIN, ts, ts, 0);
             if ret < 0 {
+                if check_aborted(self.io) {
+                    return Err(MediaError::new(INTERRUPTED));
+                }
                 ret = av_seek_frame(self.ctx, -1, ts, AVSEEK_FLAG_BACKWARD as c_int);
             }
             if ret < 0 {
+                if check_aborted(self.io) {
+                    return Err(MediaError::new(INTERRUPTED));
+                }
                 ret = av_seek_frame(self.ctx, -1, ts, (AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY) as c_int);
             }
             if ret < 0 {
-                if let Some((io, _)) = self.io.as_mut().filter(|(io, _)| io.aborted) {
-                    io.aborted = false;
+                if check_aborted(self.io) {
                     return Err(MediaError::new(INTERRUPTED));
                 }
                 return Err(av_error("seek failed", ret));
@@ -749,6 +791,6 @@ impl Demuxer {
     }
 
     pub fn interrupt_flag(&self) -> Arc<AtomicBool> {
-        (*self.interrupt).clone()
+        unsafe { (*self.interrupt).clone() }
     }
 }

@@ -239,6 +239,7 @@ impl ObjectRenderer {
     /// continues until the next metadata update arrives (~30 ms).
     pub fn reset_timing(&mut self) {
         self.pending.clear();
+        self.snapshots.clear();
         for c in self.ch.iter_mut() {
             c.cur = c.target;
             c.gain = c.gain_target;
@@ -277,15 +278,16 @@ impl ObjectRenderer {
         let beds: Vec<usize> = p
             .program_assignment
             .bed_assignment
-            .first()
-            .map(|b| b.to_index_vec())
-            .unwrap_or_default();
+            .iter()
+            .flat_map(|b| b.to_index_vec())
+            .collect();
         let info = &oe.md_update_info;
         let blocks = info.num_obj_info_blocks.max(1);
+        let au_samples = ((self.sample_rate as u64) / 1200).max(40);
         for b in 0..blocks {
             let ramp = info.block_update_info.get(b).map(|u| u.ramp_duration as u32).unwrap_or(0);
-            // Payloads normally carry one block; extra blocks are spaced one AU apart.
-            let block_offset = (b as u64) * 40;
+            // Payloads normally carry one block; extra blocks are spaced one AU apart (40 @ 48 kHz, 80 @ 96 kHz).
+            let block_offset = (b as u64) * au_samples;
             let mut targets = Vec::new();
             for (i, obj) in oe.object_data.iter().enumerate().take(MAX_IN) {
                 let Some(od) = obj.get(b).or(obj.last()) else { continue };
@@ -295,8 +297,12 @@ impl ObjectRenderer {
                     10f32.powf(od.object_basic_info.object_gain as f32 / 20.0)
                 };
                 if od.b_object_in_bed_or_isf {
-                    let label = beds.get(i).copied().unwrap_or(SpeakerLabels::LFE as usize);
-                    targets.push(Target { ch: i, pos: bed_pos(label), gain, size: 0.0, is_bed: true });
+                    let pos = beds
+                        .get(i)
+                        .copied()
+                        .map(bed_pos)
+                        .unwrap_or(Some((0.0, 1.0, 0.0)));
+                    targets.push(Target { ch: i, pos, gain, size: 0.0, is_bed: true });
                 } else {
                     let pos = positions.get(i).and_then(|v| v.get(b).or(v.last())).copied().unwrap_or([0.0, 1.0, 0.0]);
                     let ri = &od.object_render_info;
@@ -345,14 +351,15 @@ impl ObjectRenderer {
             };
             let mut gains = gains;
             gains.iter_mut().for_each(|v| *v *= t.gain);
+            let switched_role = c.is_lfe != t.pos.is_none() || c.is_bed != t.is_bed;
             c.is_lfe = t.pos.is_none();
             c.is_bed = t.is_bed;
             c.size = t.size;
             c.target = gains;
             c.gain_target = t.gain;
             c.pos_target = pos;
-            // Jumps (first update, bed/object switch, no ramp) apply instantly.
-            if !c.known || u.ramp == 0 {
+            // Jumps (first update, bed/object/LFE switch, no ramp) apply instantly.
+            if !c.known || switched_role || u.ramp == 0 {
                 c.cur = gains;
                 c.gain = t.gain;
                 c.pos = pos;

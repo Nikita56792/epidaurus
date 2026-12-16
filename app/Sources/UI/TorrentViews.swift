@@ -36,7 +36,8 @@ struct TorrentOverlay: View {
         switch torrent.stats.state {
         case .resolving: "Получение данных торрента…"
         case .checking: "Проверка загруженного…"
-        case .ready, .failed: player.hasMedia ? "Буферизация" : "Загрузка начала фильма…"
+        case .ready: player.hasMedia ? "Буферизация" : "Загрузка начала фильма…"
+        case .failed: "Ошибка торрента"
         }
     }
 
@@ -234,6 +235,7 @@ struct TorrentSection: View {
     }
 
     private func reveal(_ st: TorrentStats) {
+        guard !st.folder.isEmpty else { return }
         let folder = URL(fileURLWithPath: st.folder)
         if let u = player.url, let f = torrent.file(for: u) {
             let file = folder.appendingPathComponent(f.path)

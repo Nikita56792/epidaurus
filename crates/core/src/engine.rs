@@ -190,8 +190,10 @@ impl Shared {
         if self.shutdown.load(Ordering::Acquire) {
             return;
         }
-        let cb = *lock(&self.events);
-        if let Some((f, ctx)) = cb {
+        // Hold `events` mutex across the callback invocation so `rp_set_event_cb`
+        // strictly synchronizes with any in-flight `emit` before freeing `ctx`.
+        let guard = lock(&self.events);
+        if let Some((f, ctx)) = *guard {
             let c = std::ffi::CString::new(msg.replace('\0', " ")).unwrap_or_default();
             f(ctx as *mut _, ev, c.as_ptr());
         }
@@ -239,13 +241,17 @@ impl Shared {
             None => (video, audio),
         };
         let max = if self.duration > 0.0 { self.duration } else { f64::MAX };
+        let keep_audio_sources = audio.is_none();
         *ctl = Some(SeekReq { serial, target: target.clamp(0.0, max), exact, video, audio });
-        drop(ctl);
+        // Set `skip` WHILE holding `ctl` so `demux_thread` cannot take `req`
+        // and then have its own `skip = true` abort `dm.seek(req.target)`.
         self.skip.store(true, Ordering::Release);
+        self.source_eof.store(false, Ordering::Release);
+        drop(ctl);
         self.vpq.clear();
         self.apq.clear();
         self.vfq.clear();
-        self.aq.clear();
+        self.aq.clear_with(keep_audio_sources);
         lock(&self.objects).clear();
         self.ctl_cv.notify_all();
         self.vpq.wake();
@@ -263,9 +269,12 @@ pub struct Engine {
 
 fn lang_rank(lang: &str, prefs: &[String]) -> usize {
     let l = lang.to_lowercase();
+    let l2: Vec<char> = l.chars().take(2).collect();
     prefs
         .iter()
-        .position(|p| l == *p || (l.len() >= 2 && p.len() >= 2 && l[..2] == p[..2]))
+        .position(|p| {
+            l == *p || (l2.len() == 2 && p.chars().take(2).count() == 2 && l2.iter().copied().eq(p.chars().take(2)))
+        })
         .unwrap_or(prefs.len())
 }
 
@@ -536,6 +545,7 @@ impl Engine {
         let sh = &self.sh;
         sh.shutdown.store(true, Ordering::Release);
         sh.interrupt.store(true, Ordering::Release);
+        sh.skip.store(true, Ordering::Release);
         sh.ctl_cv.notify_all();
         sh.vpq.wake();
         sh.apq.wake();
@@ -568,16 +578,24 @@ fn demux_thread(sh: Arc<Shared>, mut dm: Demuxer) {
         if sh.stopping() {
             return;
         }
-        sh.skip.store(false, Ordering::Release);
-        let req = lock(&sh.ctl).take();
+        let req = {
+            let mut ctl = lock(&sh.ctl);
+            // Clear `skip` while holding `ctl` so a concurrent `request()` cannot
+            // race between `skip.store(false)` and `ctl.take()`.
+            sh.skip.store(false, Ordering::Release);
+            ctl.take()
+        };
         if let Some(req) = req {
             let sel = *lock(&sh.sel);
             let active: Vec<usize> = [sel.video, sel.audio].into_iter().flatten().collect();
             dm.set_active(&active);
             if let Err(e) = dm.seek(req.target) {
-                if e.0 != INTERRUPTED {
-                    sh.emit(EV_ERROR, &e.to_string());
+                if e.0 == INTERRUPTED {
+                    // Superseded by a newer seek/shutdown: do not emit EV_SEEK_DONE
+                    // or flush queues for the aborted request.
+                    continue;
                 }
+                sh.emit(EV_ERROR, &e.to_string());
             }
             sh.source_eof.store(false, Ordering::Release);
             serial = req.serial;
@@ -594,7 +612,9 @@ fn demux_thread(sh: Arc<Shared>, mut dm: Demuxer) {
         }
         if eof {
             let g = lock(&sh.ctl);
-            let _ = sh.ctl_cv.wait_timeout(g, Duration::from_millis(100));
+            if g.is_none() && !sh.stopping() {
+                let _ = sh.ctl_cv.wait_timeout(g, Duration::from_millis(100));
+            }
             continue;
         }
         let sel = *lock(&sh.sel);
@@ -606,7 +626,9 @@ fn demux_thread(sh: Arc<Shared>, mut dm: Demuxer) {
         let a_full = sel.audio.is_none() || ad >= buf_target || an >= 6000;
         if (v_full && a_full) || vb + ab >= MAX_QUEUE_BYTES {
             let g = lock(&sh.ctl);
-            let _ = sh.ctl_cv.wait_timeout(g, Duration::from_millis(10));
+            if g.is_none() && !sh.stopping() {
+                let _ = sh.ctl_cv.wait_timeout(g, Duration::from_millis(10));
+            }
             continue;
         }
         match dm.read() {
@@ -679,7 +701,9 @@ fn video_thread(sh: Arc<Shared>, dec: Option<VideoDecoder>, info: Option<StreamI
                 let latest_gen = sh.video_gen.load(Ordering::Acquire);
                 if f.reconfigure.is_some() || latest_gen != applied_gen {
                     applied_gen = latest_gen;
-                    st.info = f.reconfigure.unwrap_or_else(|| lock(&sh.sel).video.and_then(|i| sh.stream(i).cloned()));
+                    // Always read the latest selected stream from `sh.sel` so a
+                    // superseded `f.reconfigure` never builds a stale decoder.
+                    st.info = lock(&sh.sel).video.and_then(|i| sh.stream(i).cloned());
                     st.checked_hw = false;
                     let hw = lock(&sh.opts).hwdec;
                     st.dec = st.info.as_ref().and_then(|s| match VideoDecoder::new(&s.par, s.tb, hw, s.hdr) {
@@ -692,11 +716,11 @@ fn video_thread(sh: Arc<Shared>, dec: Option<VideoDecoder>, info: Option<StreamI
                             None
                         }
                     });
-                    if st.dec.is_none() {
-                        sh.vfq.set_eos(serial);
-                    }
                 } else if let Some(d) = st.dec.as_mut() {
                     d.flush();
+                }
+                if st.dec.is_none() {
+                    sh.vfq.set_eos(serial);
                 }
                 st.floor = f.floor;
                 st.need_key = true;
@@ -741,6 +765,9 @@ fn video_thread(sh: Arc<Shared>, dec: Option<VideoDecoder>, info: Option<StreamI
                         }
                         Err(e) => {
                             st.errors += 1;
+                            if st.errors >= 12 && fallback_video_to_sw(&sh, &mut st) {
+                                break;
+                            }
                             if st.errors > 100 && !st.reported {
                                 st.reported = true;
                                 sh.emit(EV_ERROR, &format!("video: {e}"));
@@ -758,16 +785,45 @@ fn video_thread(sh: Arc<Shared>, dec: Option<VideoDecoder>, info: Option<StreamI
     }
 }
 
+fn fallback_video_to_sw(sh: &Shared, st: &mut VideoState) -> bool {
+    let can_fallback = st.dec.as_ref().is_some_and(|d| d.hardware_requested() || d.is_hardware());
+    if !can_fallback {
+        return false;
+    }
+    let Some(info) = st.info.clone() else { return false };
+    let Ok(d) = VideoDecoder::new(&info.par, info.tb, false, info.hdr) else { return false };
+    st.dec = Some(d);
+    st.errors = 0;
+    st.checked_hw = true;
+    sh.video_hw.store(false, Ordering::Release);
+    *lock(&sh.video_decoder) = format!("{} (software)", info.codec);
+    if sh.seekable {
+        let at = if st.last_pts.is_nan() { 0.0 } else { st.last_pts.max(0.0) };
+        sh.request(at, true, None, None);
+    }
+    sh.emit(EV_VIDEO_DECODER, "software");
+    true
+}
+
 fn drain_video(sh: &Shared, st: &mut VideoState, serial: u64) -> u32 {
     let mut count = 0u32;
     loop {
+        if !sh.current(serial) {
+            return count;
+        }
         let Some(dec) = st.dec.as_mut() else { return count };
         let frame = match dec.receive() {
             Ok(Some(f)) => f,
             Ok(None) => return count,
             Err(_) => {
                 st.errors += 1;
-                continue;
+                // Persistent VideoToolbox errors (e.g. invalidated session after
+                // sleep/wake, unsupported profile on first frame, or display change):
+                // switch to software decoding rather than spinning/failing.
+                if st.errors >= 12 {
+                    let _ = fallback_video_to_sw(sh, st);
+                }
+                return count;
             }
         };
         count += 1;
@@ -833,7 +889,9 @@ fn audio_thread(sh: Arc<Shared>, mut dec: Option<Box<dyn AudioDecode>>, mut info
                 let latest_gen = sh.audio_gen.load(Ordering::Acquire);
                 if f.reconfigure.is_some() || latest_gen != applied_gen {
                     applied_gen = latest_gen;
-                    info = f.reconfigure.unwrap_or_else(|| lock(&sh.sel).audio.and_then(|i| sh.stream(i).cloned()));
+                    // Always read the latest selected stream from `sh.sel` so a
+                    // superseded `f.reconfigure` never builds a stale decoder.
+                    info = lock(&sh.sel).audio.and_then(|i| sh.stream(i).cloned());
                     dec = None;
                 }
                 if dec.is_none() {
@@ -899,21 +957,33 @@ fn deliver(
     mut dec: Option<&mut Box<dyn AudioDecode>>,
     serial: u64,
 ) {
+    if !sh.current(serial) {
+        out.clear();
+        if let Some(d) = dec.as_deref_mut() {
+            let _ = d.take_objects();
+        }
+        return;
+    }
     if let Some(d) = dec.as_deref_mut() {
         let snaps = d.take_objects();
-        if !snaps.is_empty() {
+        if !snaps.is_empty() && sh.current(serial) {
             let mut objs = lock(&sh.objects);
             for mut s in snaps {
                 s.pts -= sh.start_time;
                 objs.push_back(s);
             }
-            while objs.len() > 400 {
+            // Keep enough snapshots to cover AI mode's 8 s + 5.85 s lookahead
+            // without evicting the currently playing timestamp.
+            while objs.len() > 1024 {
                 objs.pop_front();
             }
         }
     }
     let chunks: Vec<AudioChunk> = out.drain(..).collect();
     for mut c in chunks {
+        if !sh.current(serial) {
+            return;
+        }
         c.pts -= sh.start_time;
         if let Some(fl) = *floor {
             if c.pts + c.duration() <= fl {
@@ -930,6 +1000,9 @@ fn deliver(
         }
         let objects = c.sources.is_some();
         {
+            if !sh.current(serial) {
+                return;
+            }
             let mut f = lock(&sh.audio_fmt);
             if !*announced {
                 // decoder (re)created: its name may change without a format change

@@ -128,9 +128,18 @@ enum Prefs {
     }
 
     static func setResumePosition(_ t: Double?, for key: String) {
+        guard !key.isEmpty else { return }
         var map = (d.dictionary(forKey: "resume") as? [String: Double]) ?? [:]
+        var order = (d.stringArray(forKey: "resumeOrder") ?? Array(map.keys)).filter { $0 != key }
         map[key] = t
-        if map.count > 300 { map.removeValue(forKey: map.keys.first!) }
+        if t != nil {
+            order.append(key)
+        }
+        while order.count > 300 {
+            let oldest = order.removeFirst()
+            map.removeValue(forKey: oldest)
+        }
         d.set(map, forKey: "resume")
+        d.set(order, forKey: "resumeOrder")
     }
 }

@@ -117,16 +117,23 @@ mod ort {
         }
     }
 
-    static CACHE: Mutex<Option<(String, Arc<OrtModel>)>> = Mutex::new(None);
+    type CacheKey = (String, u64, std::time::SystemTime);
+    static CACHE: Mutex<Option<(CacheKey, Arc<OrtModel>)>> = Mutex::new(None);
 
     pub fn load_cached(model_path: &str) -> Result<Arc<OrtModel>, String> {
-        if model_path.is_empty() || !Path::new(model_path).is_file() {
+        let meta = std::fs::metadata(model_path).map_err(|_| "AI model file not found".to_string())?;
+        if !meta.is_file() {
             return Err("AI model file not found".into());
         }
+        let key: CacheKey = (
+            model_path.to_string(),
+            meta.len(),
+            meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+        );
         {
             let g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((p, m)) = g.as_ref() {
-                if p == model_path {
+            if let Some((k, m)) = g.as_ref() {
+                if *k == key {
                     return Ok(m.clone());
                 }
             }
@@ -141,7 +148,7 @@ mod ort {
         // HTDemucs ONNX graphs run ~35× faster on Apple Silicon NEON/AMX CPU EP
         // (~7× real-time) than CoreML EP, which fragments STFT/Transformer ops
         // across dozens of subgraphs. Allow opting into CoreML via RP_ORT_COREML=1.
-        let allow_coreml = if std::env::var("RP_ORT_COREML").is_ok() { 1 } else { 0 };
+        let allow_coreml = if std::env::var("RP_ORT_COREML").ok().as_deref() == Some("1") { 1 } else { 0 };
         let c_model = CString::new(model_path).map_err(|_| "invalid model path")?;
         let c_cache = CString::new(cache_dir).unwrap_or_default();
         let mut err = [0 as c_char; 512];
@@ -161,7 +168,7 @@ mod ort {
             provider,
         });
         let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Some((model_path.to_string(), model.clone()));
+        *g = Some((key, model.clone()));
         Ok(model)
     }
 }
@@ -248,9 +255,9 @@ impl StereoResampler {
 
 struct StemSpatializer {
     profile: AiProfile,
-    /// LFE LR4 splitters for bass, drums, residual (100 Hz)
+    /// LFE LR4 splitters for bass, per-channel drums, and residual (~100 Hz)
     lfe_bass: Lr4Split,
-    lfe_drums: Lr4Split,
+    lfe_drums: [Lr4Split; 2],
     lfe_res: Lr4Split,
     /// High-pass for diffuse surround (>220 Hz) and overhead height (>380 Hz)
     diff_hp: [Biquad; 2],
@@ -276,7 +283,7 @@ impl StemSpatializer {
         Self {
             profile,
             lfe_bass: Lr4Split::new(sr, 100.0),
-            lfe_drums: Lr4Split::new(sr, 95.0),
+            lfe_drums: [Lr4Split::new(sr, 95.0), Lr4Split::new(sr, 95.0)],
             lfe_res: Lr4Split::new(sr, 90.0),
             diff_hp: [dhp, dhp],
             top_hp: [thp, thp],
@@ -297,7 +304,8 @@ impl StemSpatializer {
 
     fn reset(&mut self) {
         self.lfe_bass.reset();
-        self.lfe_drums.reset();
+        self.lfe_drums[0].reset();
+        self.lfe_drums[1].reset();
         self.lfe_res.reset();
         for h in &mut self.diff_hp {
             h.reset();
@@ -435,12 +443,18 @@ impl StemSpatializer {
                     self.stem_r[s] = self.stem_r[s] * 0.9995 + lr_pairs[s].1 * lr_pairs[s].1 * 0.0005;
                 }
 
-                // Coherent mono LFE extraction (<100 Hz) from bass + drums + residual
+                // Coherent mono LFE extraction (<100 Hz) from bass + drums + residual.
+                // Split L and R drums with matched LR4 filters so hi outputs remain
+                // phase-coherent (no ~180° crossover comb notch).
                 let (bass_lo, bass_hi) = self.lfe_bass.split((bl + br) * 0.5);
-                let (drum_lo, _) = self.lfe_drums.split((dl + dr) * 0.5);
+                let (d_l_lo, d_l_hi) = self.lfe_drums[0].split(dl);
+                let (d_r_lo, d_r_hi) = self.lfe_drums[1].split(dr);
+                let drum_lo = (d_l_lo + d_r_lo) * 0.5;
                 let (res_lo, res_hi) = self.lfe_res.split((res_l + res_r) * 0.5);
-                // Scaled by 0.55 because Apple headphone LFE bus adds +6 dB
-                let lfe = (bass_lo + drum_lo * 0.7 + res_lo * 0.5) * 0.55;
+                // Scale by 0.55 only in headphone Objects mode where Apple's LFE bus adds +6 dB;
+                // Speakers714 outputs LFE at unity gain.
+                let lfe_scale = if mode == RenderMode::Objects { 0.55 } else { 1.0 };
+                let lfe = (bass_lo + drum_lo * 0.7 + res_lo * 0.5) * lfe_scale;
 
                 // Vocals / Dialogue: dry centered mid + gentle stereo ambience to diffuse only
                 let v_mid = (vl + vr) * 0.70710677;
@@ -473,10 +487,6 @@ impl StemSpatializer {
                 let surr_r = self.velvet[1].process(diff_r) * surr_send;
                 let top_l = self.velvet[2].process(self.top_hp[0].tick(diff_l)) * top_send;
                 let top_r = self.velvet[3].process(self.top_hp[1].tick(diff_r)) * top_send;
-
-                // Remove sub-bass already sent to LFE from drums L/R so bass isn't doubled
-                let d_l_hi = dl - drum_lo * 0.5;
-                let d_r_hi = dr - drum_lo * 0.5;
 
                 let vals = [
                     v_mid,
@@ -613,11 +623,25 @@ impl AiUpmixDecoder {
         self.model.seg_len - self.overlap()
     }
 
-    fn ingest(&mut self, c: AudioChunk) {
+    fn ingest(&mut self, c: AudioChunk, out: &mut Vec<AudioChunk>) {
         if c.planes.len() != 2 || c.frames == 0 {
             return;
         }
-        if self.in_pts.is_none() {
+        // Detect mid-stream PTS discontinuities (> 60 ms) and flush/re-anchor
+        // so edits or dropped corrupt packets never cause permanent A/V drift.
+        if let Some(base) = self.in_pts {
+            let expected = base + self.in_l.len() as f64 / MODEL_SR as f64;
+            if (c.pts - expected).abs() > 0.06 {
+                if !self.in_l.is_empty() {
+                    let n = self.in_l.len();
+                    self.run_segment(n, true, out);
+                }
+                self.in_l.clear();
+                self.in_r.clear();
+                self.prev_tail = None;
+                self.in_pts = Some(c.pts);
+            }
+        } else {
             self.in_pts = Some(c.pts);
         }
         if c.sample_rate == MODEL_SR {
@@ -631,8 +655,17 @@ impl AiUpmixDecoder {
             if let Some(r) = self.resampler.as_mut() {
                 r.convert(&c.planes[0], &c.planes[1], &mut self.in_l, &mut self.in_r);
             } else {
-                self.in_l.extend_from_slice(&c.planes[0]);
-                self.in_r.extend_from_slice(&c.planes[1]);
+                // Linear fallback resample if libswresample creation ever failed.
+                let ratio = MODEL_SR as f64 / c.sample_rate.max(1) as f64;
+                let out_n = ((c.frames as f64) * ratio).round() as usize;
+                for i in 0..out_n {
+                    let src = (i as f64 / ratio).min((c.frames - 1) as f64);
+                    let idx = src as usize;
+                    let frac = (src - idx as f64) as f32;
+                    let nxt = (idx + 1).min(c.frames - 1);
+                    self.in_l.push(c.planes[0][idx] * (1.0 - frac) + c.planes[0][nxt] * frac);
+                    self.in_r.push(c.planes[1][idx] * (1.0 - frac) + c.planes[1][nxt] * frac);
+                }
             }
         }
     }
@@ -651,10 +684,13 @@ impl AiUpmixDecoder {
         let copy_n = valid_len.min(seg);
         self.mix_buf[..copy_n].copy_from_slice(&self.in_l[..copy_n]);
         self.mix_buf[seg..seg + copy_n].copy_from_slice(&self.in_r[..copy_n]);
+        // True symmetric triangle reflect-padding so even short tails never produce sawtooth jumps.
+        let period = (copy_n.saturating_sub(1) * 2).max(1);
         for i in copy_n..seg {
-            let mirror = copy_n.saturating_sub(1).saturating_sub((i - copy_n) % copy_n.max(1));
-            self.mix_buf[i] = self.in_l[mirror];
-            self.mix_buf[seg + i] = self.in_r[mirror];
+            let phase = i % period;
+            let mirror = if phase < copy_n { phase } else { period - phase };
+            self.mix_buf[i] = self.in_l[mirror.min(copy_n - 1)];
+            self.mix_buf[seg + i] = self.in_r[mirror.min(copy_n - 1)];
         }
 
         let ok = self.model.run(&self.mix_buf, &mut self.out_buf).is_ok();
@@ -733,9 +769,17 @@ impl AudioDecode for AiUpmixDecoder {
         let chunks: Vec<AudioChunk> = self.raw.drain(..).collect();
         for c in chunks {
             if c.planes.len() != 2 {
+                if !self.in_l.is_empty() {
+                    let n = self.in_l.len();
+                    self.run_segment(n, true, out);
+                    self.in_l.clear();
+                    self.in_r.clear();
+                    self.prev_tail = None;
+                    self.in_pts = None;
+                }
                 out.push(c);
             } else {
-                self.ingest(c);
+                self.ingest(c, out);
             }
         }
         self.pump(out);
@@ -747,9 +791,17 @@ impl AudioDecode for AiUpmixDecoder {
         let chunks: Vec<AudioChunk> = self.raw.drain(..).collect();
         for c in chunks {
             if c.planes.len() != 2 {
+                if !self.in_l.is_empty() {
+                    let n = self.in_l.len();
+                    self.run_segment(n, true, out);
+                    self.in_l.clear();
+                    self.in_r.clear();
+                    self.prev_tail = None;
+                    self.in_pts = None;
+                }
                 out.push(c);
             } else {
-                self.ingest(c);
+                self.ingest(c, out);
             }
         }
         if let Some(r) = self.resampler.as_mut() {

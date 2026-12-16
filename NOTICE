@@ -15,29 +15,42 @@ GNU General Public License in LICENSE for more details.
 THIRD-PARTY NOTICES
 ========================================================================
 
-1. truehd & oamd (Apache License, Version 2.0)
+1. FFmpeg (GNU Lesser General Public License v3.0 or later)
+   Epidaurus dynamically links a playback-only LGPL-3.0-or-later build of
+   FFmpeg (built without --enable-gpl and without --enable-nonfree via
+   crates/ffmpeg/third_party/build-ffmpeg.sh). Corresponding FFmpeg source
+   code is available at https://ffmpeg.org/releases/ and users may relink
+   against modified compatible FFmpeg dynamic libraries per LGPL-3.0 §4.
+
+2. libdatachannel & libjuice (Mozilla Public License, Version 2.0)
+   Used for WebTorrent/WebRTC transport inside the torrent subsystem.
+   Source code for these MPL-2.0 components is provided in
+   crates/torrent/third_party/ and upstream at
+   https://github.com/paullouisageneau/libdatachannel.
+
+3. truehd & oamd (Apache License, Version 2.0)
    Vendored/used for Dolby TrueHD / OAMD spatial object decoding.
    Licensed under the Apache License, Version 2.0.
    See crates/audiodec/vendor/truehd/LICENSE.
 
-2. OpenSSL (Apache License, Version 2.0)
+4. OpenSSL (Apache License, Version 2.0)
    This product includes software developed by the OpenSSL Project
    for use in the OpenSSL Toolkit (https://www.openssl.org/).
 
-3. Fraunhofer VVdeC (BSD-3-Clause-Clear)
+5. Fraunhofer VVdeC (BSD-3-Clause-Clear)
    Used for H.266/VVC software video decoding.
    NOTE: BSD-3-Clause-Clear explicitly grants NO patent licenses.
    Users and distributors are responsible for ensuring compliance with
    any applicable H.266/VVC patent licensing requirements in their
    jurisdiction.
 
-4. AutoEQ (MIT License)
+6. AutoEQ (MIT License)
    Headphone frequency-response correction targets in
    app/Sources/Audio/Profiles.swift are derived from AutoEQ
    (Copyright (c) Jaakko Pasanen, https://github.com/jaakkopasanen/AutoEq)
    and Super Review measurement data.
 
-5. HTDemucs 6-stem ONNX (MIT License, optional on-demand download)
+7. HTDemucs 6-stem ONNX (MIT License, optional on-demand download)
    Optional neural source separation model downloaded at user request
    from Hugging Face (StemSplitio/htdemucs-6s-onnx), based on Meta
    Research Demucs (Copyright (c) Meta Platforms, Inc. and affiliates).

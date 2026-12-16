@@ -55,7 +55,13 @@ struct PlayerView: View {
                         .padding(14).glassPanel(cornerRadius: 30)
                 }
                 if let err = player.errorMessage {
-                    ErrorCard(message: err) { player.close() }
+                    ErrorCard(message: err) {
+                        if let w = player.window {
+                            w.performClose(nil)
+                        } else {
+                            NSApp.terminate(nil)
+                        }
+                    }
                 }
                 VStack(spacing: 0) {
                     TopBar(player: player)
@@ -78,8 +84,10 @@ struct PlayerView: View {
                     }
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
             .onContinuousHover { phase in
-                if case .active = phase { player.revealControls() }
+                player.handleHover(phase)
             }
         }
         .ignoresSafeArea()
@@ -129,7 +137,9 @@ struct PlayerContextMenu: View {
         Button("Плейлист") { player.sidebar = .playlist }
         Divider()
         Button(player.isFullscreen ? "Выйти из полноэкранного режима" : "Полноэкранный режим") { player.window?.toggleFullScreen(nil) }
-        Button(player.pipActive ? "Выйти из «картинки в картинке»" : "Картинка в картинке") { player.togglePictureInPicture() }
+        if player.videoSize != nil || player.pipActive {
+            Button(player.pipActive ? "Выйти из «картинки в картинке»" : "Картинка в картинке") { player.togglePictureInPicture() }
+        }
     }
 }
 
@@ -262,7 +272,7 @@ private struct SubtitleOverlay: View {
         let r = player.videoRect.width > 0 ? player.videoRect : CGRect(origin: .zero, size: size)
         ZStack(alignment: .topLeading) {
             if let s = player.subtitle {
-                if !s.images.isEmpty, s.canvas.width > 0 {
+                if !s.images.isEmpty, s.canvas.width > 0, s.canvas.height > 0 {
                     let sx = r.width / s.canvas.width, sy = r.height / s.canvas.height
                     ForEach(Array(s.images.enumerated()), id: \.offset) { _, img in
                         Image(decorative: img.image, scale: 1)
@@ -282,17 +292,19 @@ private struct SubtitleOverlay: View {
     }
 
     private func textView(_ s: SubtitleFrame, in r: CGRect) -> some View {
-        let fontSize = max(14, r.height * 0.052 * player.subScale)
+        let sideInset: CGFloat = player.sidebar == nil ? 0 : 320
+        let visibleRect = CGRect(x: r.minX, y: r.minY, width: max(120, min(r.width, size.width - sideInset - r.minX)), height: r.height)
+        let fontSize = max(14, visibleRect.height * 0.052 * player.subScale)
         let vertical = (s.align - 1) / 3 // 0 bottom, 1 middle, 2 top
         let horizontal = (s.align - 1) % 3 // 0 left, 1 centre, 2 right
-        let margin = r.height * 0.05
+        let margin = visibleRect.height * 0.05
         // Keep bottom subtitles clear of the control bar while it is shown.
         let barTop = size.height - 112
-        let overlap = player.controlsVisible && player.hasMedia ? max(0, r.maxY - barTop) : 0
+        let overlap = player.controlsVisible && player.hasMedia ? max(0, visibleRect.maxY - barTop) : 0
         let hAlign: HorizontalAlignment = horizontal == 0 ? .leading : horizontal == 2 ? .trailing : .center
         let text = SubtitleText(markup: s.text, fontSize: fontSize)
             .multilineTextAlignment(horizontal == 0 ? .leading : horizontal == 2 ? .trailing : .center)
-            .frame(maxWidth: r.width * 0.9, alignment: Alignment(horizontal: hAlign, vertical: .center))
+            .frame(maxWidth: visibleRect.width * 0.9, alignment: Alignment(horizontal: hAlign, vertical: .center))
         return VStack(alignment: hAlign, spacing: 0) {
             if vertical != 2 { Spacer(minLength: 0) }
             text
@@ -300,9 +312,9 @@ private struct SubtitleOverlay: View {
         }
         .padding(.top, vertical == 2 ? margin : 0)
         .padding(.bottom, vertical == 0 ? margin + overlap : 0)
-        .padding(.horizontal, r.width * 0.04)
-        .frame(width: r.width, height: r.height, alignment: Alignment(horizontal: hAlign, vertical: .center))
-        .position(x: r.midX, y: r.midY)
+        .padding(.horizontal, visibleRect.width * 0.04)
+        .frame(width: visibleRect.width, height: visibleRect.height, alignment: Alignment(horizontal: hAlign, vertical: .center))
+        .position(x: visibleRect.midX, y: visibleRect.midY)
         .animation(.easeOut(duration: 0.2), value: player.controlsVisible)
     }
 }
@@ -325,30 +337,54 @@ struct SubtitleText: View {
 
     static func attributed(_ s: String, size: CGFloat) -> AttributedString {
         var out = AttributedString()
-        var italic = false, bold = false
+        var italicDepth = 0, boldDepth = 0
         var rest = Substring(s)
         while !rest.isEmpty {
             if let r = rest.range(of: "<") {
                 let before = rest[rest.startIndex..<r.lowerBound]
-                if !before.isEmpty { out += piece(String(before), size: size, italic: italic, bold: bold) }
+                if !before.isEmpty {
+                    out += piece(decodeEntities(String(before)), size: size, italic: italicDepth > 0, bold: boldDepth > 0)
+                }
                 guard let close = rest[r.upperBound...].firstIndex(of: ">") else {
-                    out += piece(String(rest[r.lowerBound...]), size: size, italic: italic, bold: bold)
+                    out += piece(decodeEntities(String(rest[r.lowerBound...])), size: size, italic: italicDepth > 0, bold: boldDepth > 0)
                     break
                 }
-                switch rest[r.upperBound..<close].lowercased() {
-                case "i": italic = true
-                case "/i": italic = false
-                case "b": bold = true
-                case "/b": bold = false
-                default: break
+                let tag = rest[r.upperBound..<close].trimmingCharacters(in: .whitespaces).lowercased()
+                switch tag {
+                case "i": italicDepth += 1
+                case "/i": italicDepth = max(0, italicDepth - 1)
+                case "b": boldDepth += 1
+                case "/b": boldDepth = max(0, boldDepth - 1)
+                case "br", "br/", "br /":
+                    out += piece("\n", size: size, italic: italicDepth > 0, bold: boldDepth > 0)
+                case "u", "/u", "s", "/s":
+                    break
+                default:
+                    if tag.hasPrefix("font ") || tag == "/font" {
+                        break
+                    }
+                    // Preserve literal angle-bracketed text like "<laughing>" or "a < b > c".
+                    let literal = String(rest[r.lowerBound...close])
+                    out += piece(decodeEntities(literal), size: size, italic: italicDepth > 0, bold: boldDepth > 0)
                 }
                 rest = rest[rest.index(after: close)...]
             } else {
-                out += piece(String(rest), size: size, italic: italic, bold: bold)
+                out += piece(decodeEntities(String(rest)), size: size, italic: italicDepth > 0, bold: boldDepth > 0)
                 break
             }
         }
         return out
+    }
+
+    private static func decodeEntities(_ s: String) -> String {
+        guard s.contains("&") else { return s }
+        return s
+            .replacingOccurrences(of: "&nbsp;", with: "\u{00A0}")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     private static func piece(_ s: String, size: CGFloat, italic: Bool, bold: Bool) -> AttributedString {

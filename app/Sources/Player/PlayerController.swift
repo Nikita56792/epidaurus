@@ -94,8 +94,6 @@ final class PlayerController: ObservableObject {
     @Published private(set) var upmixMode = StereoUpmixMode(rawValue: Prefs.upmixMode) ?? .off
     @Published private(set) var upmixWidth = Prefs.upmixWidth
     let spatialModels = SpatialModelManager()
-    @Published var atmosObjectsLive: [AtmosObject] = []
-    var visualizerVisible = false
 
     // MARK: subtitles
     @Published private(set) var subtitle: SubtitleFrame?
@@ -104,7 +102,15 @@ final class PlayerController: ObservableObject {
 
     // MARK: ui
     @Published var controlsVisible = true
-    @Published var sidebar: SidebarTab? = ProcessInfo.processInfo.environment["RP_SIDEBAR"].flatMap(SidebarTab.init(rawValue:))
+    @Published var sidebar: SidebarTab? = ProcessInfo.processInfo.environment["RP_SIDEBAR"].flatMap(SidebarTab.init(rawValue:)) {
+        didSet {
+            if sidebar != nil {
+                revealControls()
+            } else {
+                scheduleHide()
+            }
+        }
+    }
     @Published private(set) var osd: String?
     @Published var videoRect = CGRect.zero
     @Published var showRemaining = false
@@ -151,6 +157,7 @@ final class PlayerController: ObservableObject {
     private var lastSpeedSample = Date.distantPast
     /// Start position for the next opened file (switch to a lighter version).
     private var pendingStart: Double?
+    private var pendingSidecarSubs: [URL] = []
 
     // MARK: engine
     let videoView = VideoLayerView(frame: .zero)
@@ -160,12 +167,13 @@ final class PlayerController: ObservableObject {
     private let audio = AudioOutput()
     private let refresh = RefreshMatcher()
     private var screenObserver: NSObjectProtocol?
+    private var defaultsObserver: NSObjectProtocol?
     private let deviceMonitor = OutputDeviceMonitor()
     private(set) var core: MediaCore?
     private var serial: UInt64 = 0
     private var hasVideo = false
     private var hasAudio = false
-    private var generation = 0
+    private var generation: UInt64 = 0
     private var timer: Timer?
     private var prerolling = false
     private var prerollStart = Date()
@@ -176,6 +184,27 @@ final class PlayerController: ObservableObject {
     private var lastSubRevision: UInt64 = 0
     private var osdTimer: Timer?
     private var hideTimer: Timer?
+    private var mouseInsideWindow = false
+    private var lastHoverPoint: CGPoint?
+    var isHoveringControls = false {
+        didSet {
+            if isHoveringControls {
+                hideTimer?.invalidate()
+            } else {
+                scheduleHide()
+            }
+        }
+    }
+    var isDraggingVolume = false {
+        didSet {
+            if isDraggingVolume {
+                hideTimer?.invalidate()
+            } else {
+                scheduleHide()
+            }
+        }
+    }
+    private var playbackActivity: NSObjectProtocol?
     private var starvingSince: Date?
     private var rebuffering = false
     private var rebufferStart = Date()
@@ -183,7 +212,6 @@ final class PlayerController: ObservableObject {
     private var openToken: UInt64 = 0
     private var testScriptStarted = false
     private var lastResumeSave = Date()
-    private var wantPlay = false
 
     weak var window: NSWindow?
 
@@ -191,25 +219,47 @@ final class PlayerController: ObservableObject {
         videoView.onVideoRect = { [weak self] r in
             DispatchQueue.main.async { if self?.videoRect != r { self?.videoRect = r } }
         }
-        feeder.onFirstFrame = { [weak self] pts in self?.firstFrameArrived(pts) }
-        feeder.onFrameInfo = { [weak self] size, hdr in
-            guard let self else { return }
+        feeder.onFirstFrame = { [weak self] pts, ser, gen in
+            guard let self, gen == self.generation, ser == self.serial else { return }
+            self.firstFrameArrived(pts)
+        }
+        feeder.onFrameInfo = { [weak self] size, hdr, gen in
+            guard let self, gen == self.generation, self.hasVideo else { return }
             if self.videoSize != size {
                 self.videoSize = size
                 self.videoView.displaySize = size
             }
             self.hdr = hdr
         }
+        feeder.onNeedsRefresh = { [weak self] in
+            guard let self, self.core != nil, !self.isPlaying, self.hasVideo else { return }
+            self.seek(to: self.clock.time, exact: true)
+        }
+        refresh.onSummaryChange = { [weak self] s in
+            guard let self else { return }
+            if self.refreshDescription != s { self.refreshDescription = s }
+        }
         pip.onActiveChange = { [weak self] active in
             self?.pipActive = active
             self?.videoView.pipActive = active
         }
         pip.onPossibleChange = { [weak self] possible in self?.pipPossible = possible }
-        audio.onConfigurationChange = { [weak self] in self?.rebuildAudio() }
+        audio.onConfigurationChange = { [weak self] in
+            guard let self else { return }
+            self.deviceMonitor.refreshNow()
+            self.rebuildAudio()
+        }
         spatialModels.onModelReady = { [weak self] in
             guard let self else { return }
             self.showOSD("AI-модель 3D-аудио загружена")
             if self.upmixMode.isAI { self.applyUpmix() }
+        }
+        spatialModels.onModelDeleted = { [weak self] in
+            guard let self else { return }
+            if self.upmixMode.isAI {
+                self.applyUpmix()
+                self.showOSD("AI-модель удалена: переключение на 3D DSP")
+            }
         }
         deviceMonitor.onChange = { [weak self] d in self?.deviceChanged(d) }
         device = deviceMonitor.device
@@ -218,9 +268,23 @@ final class PlayerController: ObservableObject {
             guard let self, n.object as? NSWindow === self.window else { return }
             self.updateRefresh()
         }
+        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            let pref = Prefs.torrentNoStops
+            if self.noStops != pref { self.noStops = pref }
+        }
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    deinit {
+        timer?.invalidate()
+        osdTimer?.invalidate()
+        hideTimer?.invalidate()
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let act = playbackActivity { ProcessInfo.processInfo.endActivity(act) }
     }
 
     var hasMedia: Bool { core != nil }
@@ -243,13 +307,25 @@ final class PlayerController: ObservableObject {
             return
         }
         guard let first = media.first else { return }
+        pendingStart = nil
+        pendingSidecarSubs = subs
         endTorrent()
-        var list = media
         if media.count == 1, first.isFileURL {
-            list = Self.siblings(of: first)
+            playlist = [first]
+            playlistIndex = 0
+            let openGen = generation &+ 1
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let siblings = Self.siblings(of: first)
+                DispatchQueue.main.async {
+                    guard let self, self.generation == openGen, self.url == first else { return }
+                    self.playlist = siblings
+                    self.playlistIndex = siblings.firstIndex(of: first) ?? 0
+                }
+            }
+        } else {
+            playlist = media
+            playlistIndex = media.firstIndex(of: first) ?? 0
         }
-        playlist = list
-        playlistIndex = list.firstIndex(of: first) ?? 0
         if playFirst { load(first) }
     }
 
@@ -293,7 +369,7 @@ final class PlayerController: ObservableObject {
             torrentNeedsPick = false
             if t.currentFile != f.index { speedSamples.removeAll() }
             t.select(f)
-        } else {
+        } else if url.isFileURL {
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
         }
         let path = url.isFileURL ? url.path : url.absoluteString
@@ -305,12 +381,20 @@ final class PlayerController: ObservableObject {
             let result = Result { try MediaCore(url: path, options: options) }
             rp_cancel_release(token)
             DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
+                guard let self, gen == self.generation else {
+                    // Close superseded MediaCore asynchronously off the main thread.
+                    if case .success(let stale) = result { stale.closeAsync() }
+                    return
+                }
                 self.isOpening = false
                 switch result {
                 case .success(let core): self.didOpen(core, url: url)
                 case .failure(let e):
+                    self.pendingStart = nil
+                    self.pendingSidecarSubs = []
                     self.errorMessage = "Не удалось открыть «\(url.lastPathComponent)»: \(e.localizedDescription)"
+                    self.revealControls()
+                    self.runTestScript()
                 }
             }
         }
@@ -323,12 +407,15 @@ final class PlayerController: ObservableObject {
         saveResume()
         closeMedia()
         generation += 1
+        pendingStart = nil
+        pendingSidecarSubs = []
         endTorrent()
         self.url = nil
         playlist = []
         playlistIndex = -1
         errorMessage = nil
         ended = false
+        revealControls()
         do {
             let t = try TorrentSession(source: url.isFileURL ? url.path : url.absoluteString)
             torrent = t
@@ -395,8 +482,12 @@ final class PlayerController: ObservableObject {
 
     private func didOpen(_ core: MediaCore, url: URL) {
         self.core = core
-        core.setEventHandler { [weak self] ev, msg in
-            DispatchQueue.main.async { self?.handleEvent(ev, msg) }
+        let openGen = generation
+        core.setEventHandler { [weak self, weak core] ev, msg in
+            DispatchQueue.main.async {
+                guard let self, let core, self.core === core, self.generation == openGen else { return }
+                self.handleEvent(ev, msg)
+            }
         }
         let info = core.info
         duration = info.duration
@@ -419,13 +510,19 @@ final class PlayerController: ObservableObject {
             videoSize = nil
         }
         serial = 0
-        feeder.attach(core, serial: 0)
+        gateOpened = !hasVideo
+        feeder.attach(core, serial: 0, generation: openGen)
         clock.set(time: 0, rate: 0)
         position = 0
         core.start()
         pip.invalidate()
         audioDelay = Prefs.audioDelay(forDevice: device.uid) + profile.extraLatency
-        if Prefs.autoLoadSubtitles, url.isFileURL { loadSidecarSubtitles(for: url) }
+        let droppedSubs = pendingSidecarSubs
+        pendingSidecarSubs = []
+        if !droppedSubs.isEmpty {
+            droppedSubs.forEach { addSubtitle($0) }
+        }
+        if Prefs.autoLoadSubtitles, url.isFileURL { loadSidecarSubtitlesAsync(for: url, core: core, generation: openGen) }
         beginPreroll()
         if let p = pendingStart {
             pendingStart = nil
@@ -477,11 +574,19 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private func closeMedia() {
+    private func closeMedia(sync: Bool = false) {
         if openToken != 0 {
             rp_cancel(openToken)
             openToken = 0
         }
+        if let act = playbackActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            playbackActivity = nil
+        }
+        isOpening = false
+        prerolling = false
+        gateOpened = false
+        serial = 0
         rebuffering = false
         rebufferCount = 0
         resyncOnResume = false
@@ -489,10 +594,15 @@ final class PlayerController: ObservableObject {
         noStopsSkipped = false
         noStopsPlan = nil
         pip.stop()
+        pip.invalidate()
         refresh.stop()
         audio.stop()
         feeder.detach()
+        let closing = core
         core = nil
+        if let closing {
+            if sync { closing.closeSync() } else { closing.closeAsync() }
+        }
         tracks = []
         chapters = []
         videoSize = nil
@@ -506,7 +616,6 @@ final class PlayerController: ObservableObject {
         hdr = .sdr
         hardwareDecoding = nil
         renderDescription = ""
-        atmosObjectsLive = []
     }
 
     func close() {
@@ -515,9 +624,15 @@ final class PlayerController: ObservableObject {
         closeMedia()
         url = nil
         title = ""
+        errorMessage = nil
+        pendingStart = nil
+        pendingSidecarSubs = []
         playlist = []
         playlistIndex = -1
         endTorrent()
+        hideTimer?.invalidate()
+        controlsVisible = true
+        NSCursor.setHiddenUntilMouseMoves(false)
     }
 
     // MARK: - Core events
@@ -557,7 +672,7 @@ final class PlayerController: ObservableObject {
             lastAnchorSeq = 0
             if isPlaying {
                 try audio.start()
-                if !prerolling {
+                if !prerolling && !rebuffering {
                     // re-anchor once the new graph renders
                     timingSeqAtPreroll = 0
                     prerolling = true
@@ -565,6 +680,7 @@ final class PlayerController: ObservableObject {
                 }
             }
         } catch {
+            audio.stop()
             showOSD("Ошибка аудио: \(error.localizedDescription)")
         }
     }
@@ -582,7 +698,12 @@ final class PlayerController: ObservableObject {
             seek(to: clock.time)
         }
         isPlaying = true
-        wantPlay = true
+        if playbackActivity == nil {
+            playbackActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled],
+                reason: "Epidaurus media playback"
+            )
+        }
         if audio.feed != nil {
             try? audio.start()
         }
@@ -607,7 +728,10 @@ final class PlayerController: ObservableObject {
     func pause() {
         guard core != nil else { return }
         isPlaying = false
-        wantPlay = false
+        if let act = playbackActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            playbackActivity = nil
+        }
         prerolling = false
         rebuffering = false
         buffering = false
@@ -679,13 +803,14 @@ final class PlayerController: ObservableObject {
     func stepBack() {
         guard core != nil else { return }
         if isPlaying { pause() }
-        let fps = selectedVideo?.fps ?? 25
-        seek(to: clock.time - 1.0 / max(fps, 1), exact: true)
+        let rawFPS = selectedVideo?.fps ?? 0
+        let fps = rawFPS > 1 ? rawFPS : 25
+        seek(to: clock.time - 1.0 / fps, exact: true)
     }
 
     func setSpeed(_ s: Double) {
         speed = min(4, max(0.25, (s * 100).rounded() / 100))
-        showOSD(String(format: "Скорость: %.2g×", speed))
+        showOSD(String(format: "Скорость: %.3g×", speed))
         rebuildAudio()
         if isPlaying, !hasAudio { clock.set(time: clock.time, rate: speed) }
     }
@@ -777,21 +902,29 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private func loadSidecarSubtitles(for url: URL) {
+    private func loadSidecarSubtitlesAsync(for url: URL, core: MediaCore, generation gen: UInt64) {
         let base = url.deletingPathExtension().lastPathComponent.lowercased()
         let dir = url.deletingLastPathComponent()
-        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        let found = items.filter {
-            Self.subtitleExtensions.contains($0.pathExtension.lowercased()) &&
-                $0.deletingPathExtension().lastPathComponent.lowercased().hasPrefix(base)
-        }
         let hadEmbedded = tracks.contains { $0.type == .subtitle && $0.selected }
-        for f in found.prefix(8) {
-            guard let core, let id = try? core.addSubtitle(path: f.path) else { continue }
-            tracks = core.tracks
-            if !hadEmbedded, selectedSubtitle == nil, let t = tracks.first(where: { $0.id == id }) {
-                core.select(.subtitle, id: t.id, position: 0)
-                tracks = core.tracks
+        DispatchQueue.global(qos: .utility).async { [weak self, weak core] in
+            let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            let found = items.filter {
+                Self.subtitleExtensions.contains($0.pathExtension.lowercased()) &&
+                    $0.deletingPathExtension().lastPathComponent.lowercased().hasPrefix(base)
+            }.prefix(8)
+            guard !found.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self, let core, self.core === core, self.generation == gen else { return }
+                var autoSelected = hadEmbedded || self.selectedSubtitle != nil
+                for f in found {
+                    guard let id = try? core.addSubtitle(path: f.path) else { continue }
+                    self.tracks = core.tracks
+                    if !autoSelected, let t = self.tracks.first(where: { $0.id == id }) {
+                        core.select(.subtitle, id: t.id, position: 0)
+                        self.tracks = core.tracks
+                        autoSelected = true
+                    }
+                }
             }
         }
     }
@@ -845,14 +978,15 @@ final class PlayerController: ObservableObject {
     func setRoom(_ v: Double) {
         room = v
         Prefs.room = v
-        rebuildAudio()
+        audio.setRoom(Float(v))
     }
 
     func setHeadphoneEQ(_ on: Bool) {
         headphoneEQ = on
         Prefs.headphoneEQ = on
         showOSD(on ? "Коррекция наушников: вкл" : "Коррекция наушников: выкл")
-        rebuildAudio()
+        audio.setHeadphoneEQ(on)
+        renderDescription = audio.renderDescription
     }
 
     func setAtmosObjects(_ on: Bool) {
@@ -993,6 +1127,7 @@ final class PlayerController: ObservableObject {
                     if audioActive, let t = audio.timing, t.seq > timingSeqAtPreroll, gateOpened {
                         anchor(t)
                         prerolling = false
+                        pip.invalidate()
                         if let fmt = core.audioFormat, fmt != audioFormat {
                             audioFormat = fmt
                         }
@@ -1000,10 +1135,11 @@ final class PlayerController: ObservableObject {
                             FileHandle.standardError.write(String(format: "[rp] started after %.0f ms: audio pts %.3f, first video frame %.3f\n",
                                 waited * 1000, t.pts, feeder.firstFramePTS ?? -1).data(using: .utf8)!)
                         }
-                    } else if !hasAudio || (audioActive && audio.reachedEnd) || (waited > (isStereoUpmixActive && upmixMode.isAI ? 10 : 3) && !audioActive && hasVideo) {
+                    } else if !hasAudio || (audioActive && audio.reachedEnd) || (waited > (isStereoUpmixActive && upmixMode.isAI ? 10 : 3) && (!audioActive || !audio.isRunning) && hasVideo) {
                         let start = feeder.firstFramePTS.map { max($0, clock.time) } ?? clock.time
                         clock.set(time: start, rate: speed)
                         prerolling = false
+                        pip.invalidate()
                     }
                 }
             } else if audioActive, !rebuffering, let t = audio.timing, t.seq != lastAnchorSeq {
@@ -1052,7 +1188,7 @@ final class PlayerController: ObservableObject {
             if buffering != waiting { buffering = waiting }
             // end of media
             let videoDone = !hasVideo || feeder.finished
-            let audioDone = !hasAudio || (audio.feed != nil && audio.reachedEnd)
+            let audioDone = !audioActive || audio.reachedEnd
             if !prerolling, videoDone, audioDone, clock.time > 0.2 || duration < 0.5 {
                 mediaEnded()
             }
@@ -1063,9 +1199,6 @@ final class PlayerController: ObservableObject {
             lastUIUpdate = wall
             if abs(position - max(0, now)) > 0.01 { position = max(0, now) }
             if isPlaying, Date().timeIntervalSince(lastResumeSave) > 10 { saveResume() }
-            if visualizerVisible {
-                atmosObjectsLive = core.objects(at: now - audioDelay)
-            }
         }
         updateSubtitle(core, at: now - subDelay)
         debugLog()
@@ -1171,7 +1304,11 @@ final class PlayerController: ObservableObject {
     func watchNow() {
         noStopsSkipped = true
         noStopsPlan = nil
-        if rebuffering { beginPreroll() }
+        if rebuffering {
+            beginPreroll()
+        } else if prerolling {
+            prerollStart = Date()
+        }
     }
 
     /// Smaller versions of the current file in the same torrent (same title,
@@ -1230,8 +1367,13 @@ final class PlayerController: ObservableObject {
         guard !ended else { return }
         ended = true
         isPlaying = false
+        if let act = playbackActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            playbackActivity = nil
+        }
         audio.pause()
         clock.set(time: clock.time, rate: 0)
+        pip.invalidate()
         updateRefresh()
         Prefs.setResumePosition(nil, for: resumeKey)
         revealControls()
@@ -1288,9 +1430,10 @@ final class PlayerController: ObservableObject {
 
     func applicationWillTerminate() {
         saveResume()
-        closeMedia()
-        if let t = torrent, Prefs.torrentDeleteOnClose {
-            rp_torrent_remove(t.id, 1)
+        closeMedia(sync: true)
+        if let t = torrent {
+            torrent = nil
+            t.shutdownSync(deleteFiles: Prefs.torrentDeleteOnClose)
         }
         rp_torrent_shutdown()
     }
@@ -1305,6 +1448,44 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    /// Called on real pointer movement inside the player window; compares global
+    /// `NSEvent.mouseLocation` so 10 Hz SwiftUI re-renders or differing view
+    /// coordinate spaces never falsely reset the auto-hide timer.
+    func handleHover(_ phase: HoverPhase) {
+        switch phase {
+        case .active:
+            handleMouseMoved(at: NSEvent.mouseLocation)
+        case .ended:
+            handleMouseExited()
+        }
+    }
+
+    func handleMouseMoved(at screenPoint: CGPoint = NSEvent.mouseLocation) {
+        let pt = NSEvent.mouseLocation
+        let wasOutside = !mouseInsideWindow
+        mouseInsideWindow = true
+        if let prev = lastHoverPoint, !wasOutside, hypot(pt.x - prev.x, pt.y - prev.y) <= 2 {
+            return
+        }
+        lastHoverPoint = pt
+        revealControls()
+    }
+
+    func handleMouseExited() {
+        mouseInsideWindow = false
+        lastHoverPoint = nil
+        // In windowed mode, hide controls promptly once the pointer leaves the window.
+        scheduleHide(delay: 0.35)
+    }
+
+    func windowDidResignKey() {
+        mouseInsideWindow = false
+        lastHoverPoint = nil
+        if !isFullscreen {
+            scheduleHide(delay: 0.25)
+        }
+    }
+
     func revealControls() {
         if !controlsVisible {
             withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
@@ -1313,17 +1494,22 @@ final class PlayerController: ObservableObject {
         scheduleHide()
     }
 
-    func scheduleHide() {
+    func scheduleHide(delay: TimeInterval = 2.2) {
         hideTimer?.invalidate()
-        hideTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
-            guard let self, self.isPlaying, !self.isScrubbing, self.sidebar == nil, self.hasVideo else { return }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, self.isPlaying, !self.isScrubbing, !self.isHoveringControls, !self.isDraggingVolume, self.sidebar == nil, self.hasVideo else { return }
             withAnimation(.easeOut(duration: 0.35)) { self.controlsVisible = false }
-            NSCursor.setHiddenUntilMouseMoves(true)
+            // Only hide the macOS cursor when it is actually inside the active
+            // player window (or fullscreen), never while working in other apps.
+            if self.isFullscreen || (self.mouseInsideWindow && (self.window?.isKeyWindow ?? false)) {
+                NSCursor.setHiddenUntilMouseMoves(true)
+            }
         }
     }
 
     func setFullscreen(_ v: Bool) {
         isFullscreen = v
+        scheduleHide()
     }
 
     var badges: [String] {

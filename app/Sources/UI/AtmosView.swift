@@ -6,8 +6,9 @@ struct AtmosView: View {
     @ObservedObject var player: PlayerController
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-            let objects = player.core?.objects(at: player.clock.time - player.audioDelay) ?? []
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
+            // `clock.time` is already anchored to audible media time (including `audioDelay`).
+            let objects = player.core?.objects(at: player.clock.time) ?? []
             Canvas { ctx, size in
                 let side = min(size.width, size.height) - 8
                 let room = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)

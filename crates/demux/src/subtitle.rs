@@ -95,7 +95,7 @@ pub fn ass_to_markup(s: &str) -> (String, i32) {
                             out.push_str("<b>");
                             bold = true;
                         }
-                    } else if t == "b0" {
+                    } else if t == "b0" || (t.starts_with('b') && t[1..].parse::<i32>().map(|w| (1..600).contains(&w)).unwrap_or(false)) {
                         if bold {
                             out.push_str("</b>");
                             bold = false;
@@ -104,7 +104,7 @@ pub fn ass_to_markup(s: &str) -> (String, i32) {
                         if let Ok(n) = v.parse::<i32>() {
                             drawing = n > 0;
                         }
-                    } else if t == "r" {
+                    } else if t == "r" || (t.starts_with('r') && !t.starts_with("rnd")) {
                         if italic {
                             out.push_str("</i>");
                             italic = false;
@@ -250,7 +250,7 @@ impl SubtitleDecoder {
             let start = base + sub.start_display_time as f64 / 1000.0;
             let end = if sub.end_display_time != u32::MAX && sub.end_display_time > sub.start_display_time {
                 base + sub.end_display_time as f64 / 1000.0
-            } else if pkt.duration() > 0.0 && !self.is_bitmap {
+            } else if pkt.duration() > 0.0 {
                 start + pkt.duration()
             } else {
                 f64::INFINITY
@@ -350,7 +350,10 @@ pub fn guess_charenc(bytes: &[u8]) -> Option<&'static str> {
         Err(_) => {}
     }
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
-        return Some("UTF-16");
+        // FFmpeg's text subtitle demuxers (ff_text_init_avio) already decode
+        // UTF-16 BOM files to UTF-8 before emitting packets; setting
+        // `sub_charenc="UTF-16"` would double-decode and fail every cue.
+        return None;
     }
     let high = bytes.iter().filter(|&&b| b >= 0xC0).count();
     let ext = bytes.iter().filter(|&&b| (0x80..0xC0).contains(&b)).count();
@@ -363,7 +366,11 @@ pub fn guess_charenc(bytes: &[u8]) -> Option<&'static str> {
 
 /// Load every cue of a standalone subtitle file (.srt/.ass/.vtt/.sup/...).
 pub fn load_subtitle_file(path: &str, video_size: (u32, u32)) -> MediaResult<(String, Vec<Cue>)> {
-    let head = std::fs::read(path).map(|b| b[..b.len().min(256 * 1024)].to_vec()).unwrap_or_default();
+    use std::io::Read;
+    let mut head = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(256 * 1024).read_to_end(&mut head);
+    }
     let charenc = guess_charenc(&head);
     let mut dm = Demuxer::open(path, Arc::new(AtomicBool::new(false)))?;
     let Some(st) = dm.streams().iter().find(|s| s.kind == MediaKind::Subtitle).cloned() else {

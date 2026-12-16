@@ -59,9 +59,16 @@ final class SpatialModelManager: NSObject, ObservableObject, URLSessionDownloadD
     @Published private(set) var error: String?
 
     var onModelReady: (() -> Void)?
+    var onModelDeleted: (() -> Void)?
 
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
+    private let delegateQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "ep.models.download"
+        q.maxConcurrentOperationCount = 1
+        return q
+    }()
 
     static var modelsDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -105,7 +112,7 @@ final class SpatialModelManager: NSObject, ObservableObject, URLSessionDownloadD
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 60
         cfg.timeoutIntervalForResource = 3600
-        let s = URLSession(configuration: cfg, delegate: self, delegateQueue: .main)
+        let s = URLSession(configuration: cfg, delegate: self, delegateQueue: delegateQueue)
         session = s
         let t = s.downloadTask(with: Self.downloadURL)
         task = t
@@ -113,10 +120,12 @@ final class SpatialModelManager: NSObject, ObservableObject, URLSessionDownloadD
     }
 
     func cancelDownload() {
-        task?.cancel()
+        let oldTask = task
+        let oldSession = session
         task = nil
-        session?.invalidateAndCancel()
         session = nil
+        oldTask?.cancel()
+        oldSession?.invalidateAndCancel()
         isDownloading = false
         progress = 0
     }
@@ -125,6 +134,7 @@ final class SpatialModelManager: NSObject, ObservableObject, URLSessionDownloadD
         cancelDownload()
         try? FileManager.default.removeItem(at: Self.modelURL)
         isDownloaded = false
+        onModelDeleted?()
     }
 
     // MARK: URLSessionDownloadDelegate
@@ -132,50 +142,83 @@ final class SpatialModelManager: NSObject, ObservableObject, URLSessionDownloadD
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        downloadedBytes = totalBytesWritten
-        if totalBytesExpectedToWrite > 0 {
-            totalBytes = totalBytesExpectedToWrite
-            progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        DispatchQueue.main.async {
+            guard downloadTask === self.task else { return }
+            self.downloadedBytes = totalBytesWritten
+            if totalBytesExpectedToWrite > 0 {
+                self.totalBytes = totalBytesExpectedToWrite
+                self.progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+            }
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
+        // Runs on background `delegateQueue` so moving/verifying the 136 MB file
+        // never blocks the main thread and `location` stays valid until this returns.
         let dst = Self.modelURL
+        let staging = Self.modelsDirectory.appendingPathComponent(".\(Self.modelFileName).\(UUID().uuidString).tmp")
+        var result: Result<Void, Error>
         do {
+            if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "Epidaurus", code: http.statusCode,
+                              userInfo: [NSLocalizedDescriptionKey: "Ошибка сервера при загрузке модели (HTTP \(http.statusCode))"])
+            }
             try FileManager.default.createDirectory(at: Self.modelsDirectory, withIntermediateDirectories: true)
             let attrs = try FileManager.default.attributesOfItem(atPath: location.path)
             let size = (attrs[.size] as? Int64) ?? 0
-            guard size >= Self.minValidBytes else {
+            let expected = downloadTask.countOfBytesExpectedToReceive
+            guard size >= Self.minValidBytes, (expected <= 0 || size == expected) else {
                 throw NSError(domain: "Epidaurus", code: 10,
                               userInfo: [NSLocalizedDescriptionKey: "Файл модели загружен не полностью (\(size) байт)"])
             }
+            // Move into target directory first, then atomically swap with `replaceItemAt`
+            // so an existing valid model is never lost on partial copy/crash.
+            try FileManager.default.moveItem(at: location, to: staging)
             if FileManager.default.fileExists(atPath: dst.path) {
-                try FileManager.default.removeItem(at: dst)
+                _ = try FileManager.default.replaceItemAt(dst, withItemAt: staging)
+            } else {
+                try FileManager.default.moveItem(at: staging, to: dst)
             }
-            try FileManager.default.moveItem(at: location, to: dst)
-            isDownloading = false
-            progress = 1
-            error = nil
-            isDownloaded = true
-            onModelReady?()
+            result = .success(())
         } catch {
-            isDownloading = false
-            self.error = error.localizedDescription
+            try? FileManager.default.removeItem(at: staging)
+            result = .failure(error)
         }
-        self.task = nil
-        self.session?.finishTasksAndInvalidate()
-        self.session = nil
+        DispatchQueue.main.async {
+            guard downloadTask === self.task else {
+                // Download was cancelled/superseded while finalizing.
+                session.invalidateAndCancel()
+                return
+            }
+            switch result {
+            case .success:
+                self.isDownloading = false
+                self.progress = 1
+                self.error = nil
+                self.isDownloaded = true
+                self.onModelReady?()
+            case .failure(let err):
+                self.isDownloading = false
+                self.error = err.localizedDescription
+            }
+            self.task = nil
+            self.session?.finishTasksAndInvalidate()
+            self.session = nil
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError err: Error?) {
         guard let err else { return }
-        if (err as NSError).code != NSURLErrorCancelled {
-            self.error = err.localizedDescription
+        DispatchQueue.main.async {
+            guard task === self.task else { return }
+            if (err as NSError).code != NSURLErrorCancelled {
+                self.error = err.localizedDescription
+            }
+            self.isDownloading = false
+            self.task = nil
+            self.session?.invalidateAndCancel()
+            self.session = nil
         }
-        isDownloading = false
-        self.task = nil
-        self.session?.invalidateAndCancel()
-        self.session = nil
     }
 }

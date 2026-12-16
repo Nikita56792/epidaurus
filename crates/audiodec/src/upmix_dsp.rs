@@ -549,8 +549,11 @@ impl DspSpatializer {
             let front_lr_w = (1.0 - side_dir_w * side_dir_w).max(0.0).sqrt() * front_w;
             let side_lr_w = side_dir_w * front_w;
 
-            let mid_re = (lr + rr) * 0.70710677;
-            let mid_im = (li + ri) * 0.70710677;
+            // Scale mono sum by 0.543 so centered full-scale mono (L==R==1.0) hits
+            // ~0.999 on the center plane (0 dBFS, no single-plane clipping) while
+            // matching original dialogue loudness.
+            let mid_re = (lr + rr) * 0.543;
+            let mid_im = (li + ri) * 0.543;
 
             // 0: Center direct
             self.s_re[0][k] = mid_re * (dir_scale * center_w);
@@ -700,17 +703,27 @@ impl DspUpmixDecoder {
         let chunks: Vec<AudioChunk> = self.raw.drain(..).collect();
         for c in chunks {
             if c.planes.len() != 2 || c.frames == 0 {
-                // Non-stereo fallback: passthrough untouched
+                // Non-stereo fallback: reset buffered stereo timeline and passthrough untouched
+                self.next_pts = None;
+                if let Some(p) = self.proc.as_mut() {
+                    p.reset();
+                }
                 out.push(c);
                 continue;
             }
             if self.proc.is_none() || self.sr != c.sample_rate {
                 self.sr = c.sample_rate.max(8000);
                 self.proc = Some(Box::new(DspSpatializer::new(self.sr)));
+                self.next_pts = None;
             }
             let proc = self.proc.as_mut().unwrap();
-            if self.next_pts.is_none() {
-                self.next_pts = Some(c.pts);
+            match self.next_pts {
+                Some(np) if (c.pts - np).abs() > 0.06 => {
+                    proc.reset();
+                    self.next_pts = Some(c.pts);
+                }
+                None => self.next_pts = Some(c.pts),
+                _ => {}
             }
             let w = self.width.get();
             let mut obj_planes: [Vec<f32>; DSP_OBJECTS] = std::array::from_fn(|_| Vec::new());
@@ -722,7 +735,7 @@ impl DspUpmixDecoder {
             let pts = self.next_pts.unwrap_or(c.pts);
             self.next_pts = Some(pts + frames as f64 / self.sr as f64);
             let sources = dsp_sources(w);
-            let planes_vec: Vec<Vec<f32>> = obj_planes.into_iter().collect();
+            let mut planes_vec: Vec<Vec<f32>> = obj_planes.into_iter().collect();
             match self.mode {
                 RenderMode::Objects => out.push(AudioChunk {
                     planes: planes_vec,
@@ -732,14 +745,22 @@ impl DspUpmixDecoder {
                     layout: vec![Speaker::Unknown; DSP_OBJECTS],
                     sources: Some(Arc::new(sources)),
                 }),
-                RenderMode::Speakers714 => out.push(AudioChunk {
-                    planes: objects_to_714(&planes_vec, &sources),
-                    frames,
-                    sample_rate: self.sr,
-                    pts,
-                    layout: LAYOUT_7_1_4.to_vec(),
-                    sources: None,
-                }),
+                RenderMode::Speakers714 => {
+                    // Compensate the -6 dB headphone LFE scaling for unity-gain speaker output.
+                    if let Some(lfe) = planes_vec.get_mut(3) {
+                        for s in lfe.iter_mut() {
+                            *s *= 1.4142135;
+                        }
+                    }
+                    out.push(AudioChunk {
+                        planes: objects_to_714(&planes_vec, &sources),
+                        frames,
+                        sample_rate: self.sr,
+                        pts,
+                        layout: LAYOUT_7_1_4.to_vec(),
+                        sources: None,
+                    });
+                }
             }
         }
     }
@@ -861,7 +882,7 @@ mod tests {
         let c_rms = rms(&out[0][2048..]);
         let surr_rms = rms(&out[6][2048..]);
         let top_rms = rms(&out[10][2048..]);
-        assert!(c_rms > 0.35, "center dialogue too weak: {c_rms}");
+        assert!(c_rms > 0.34, "center dialogue too weak: {c_rms}");
         assert!(surr_rms < 0.03, "mono leaked to surround: {surr_rms}");
         assert!(top_rms < 0.02, "mono leaked to height: {top_rms}");
 

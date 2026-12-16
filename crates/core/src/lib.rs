@@ -102,7 +102,7 @@ pub unsafe extern "C" fn rp_close(p: *mut rp_player) {
 #[no_mangle]
 pub unsafe extern "C" fn rp_set_event_cb(p: *mut rp_player, cb: Option<EventFn>, ctx: *mut c_void) {
     if let Some(p) = player(p) {
-        p.eng.set_events(cb, ctx as usize);
+        guard((), || p.eng.set_events(cb, ctx as usize));
     }
 }
 
@@ -150,12 +150,17 @@ pub unsafe extern "C" fn rp_get_media_info(p: *mut rp_player, out: *mut rp_media
 #[no_mangle]
 pub unsafe extern "C" fn rp_get_chapter(p: *mut rp_player, index: i32, start: *mut f64, title: *mut c_char, title_len: i32) -> i32 {
     let Some(p) = player(p) else { return -1 };
-    let Some((s, t)) = p.eng.sh.chapters.get(index.max(0) as usize) else { return -1 };
-    if let Some(start) = start.as_mut() {
-        *start = *s;
+    if index < 0 {
+        return -1;
     }
-    write_err(title, title_len, t);
-    0
+    guard(-1, || {
+        let Some((s, t)) = p.eng.sh.chapters.get(index as usize) else { return -1 };
+        if let Some(start) = start.as_mut() {
+            *start = *s;
+        }
+        write_err(title, title_len, t);
+        0
+    })
 }
 
 #[no_mangle]
@@ -218,12 +223,15 @@ pub unsafe extern "C" fn rp_track_count(p: *mut rp_player) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn rp_get_track(p: *mut rp_player, index: i32, out: *mut rp_track) -> i32 {
     let (Some(p), Some(o)) = (player(p), out.as_mut()) else { return -1 };
+    if index < 0 {
+        return -1;
+    }
     guard(-1, || {
         ptr::write_bytes(o as *mut rp_track, 0, 1);
         let sh = &p.eng.sh;
         let sel = *lock(&sh.sel);
         let embedded: Vec<_> = sh.streams.iter().filter(|s| kind_type(s.kind) >= 0).collect();
-        let i = index.max(0) as usize;
+        let i = index as usize;
         if let Some(s) = embedded.get(i) {
             o.id = s.index as i32;
             o.type_ = kind_type(s.kind);
@@ -376,15 +384,18 @@ pub extern "C" fn rp_upmix_ai_available() -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn rp_set_drc(p: *mut rp_player, amount: f32, position: f64) {
     let Some(p) = player(p) else { return };
-    let changed = {
-        let mut o = lock(&p.eng.sh.opts);
-        let c = (o.drc - amount).abs() > 1e-3;
-        o.drc = amount.clamp(0.0, 1.0);
-        c
-    };
-    if changed {
-        guard((), || p.eng.reload_audio(position));
-    }
+    guard((), || {
+        let clamped = amount.clamp(0.0, 1.0);
+        let changed = {
+            let mut o = lock(&p.eng.sh.opts);
+            let c = (o.drc - clamped).abs() > 1e-3;
+            o.drc = clamped;
+            c
+        };
+        if changed {
+            p.eng.reload_audio(position);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- video
@@ -621,7 +632,10 @@ pub unsafe extern "C" fn rp_get_subtitle(p: *mut rp_player, t: f64, out: *mut rp
     guard(0, || {
         ptr::write_bytes(o as *mut rp_subtitle, 0, 1);
         let sh = &p.eng.sh;
-        let Some(id) = lock(&sh.sel).sub else { return 0 };
+        let Some(id) = lock(&sh.sel).sub else {
+            lock(&sh.subs).touch_query(t);
+            return 0;
+        };
         let cues = lock(&sh.subs).active(id, t);
         if cues.is_empty() {
             return 0;

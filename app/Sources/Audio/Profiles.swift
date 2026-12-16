@@ -63,8 +63,13 @@ struct EQBand {
     static func bass(_ db: Float) -> EQBand { .ls(105, db, 0.7) }
 
     func apply(to b: AVAudioUnitEQFilterParameters, sampleRate: Double) {
+        let nyquist = Float(sampleRate * 0.48)
+        if nyquist <= 20 || freq >= nyquist {
+            b.bypass = true
+            return
+        }
         b.bypass = false
-        b.frequency = freq
+        b.frequency = min(freq, nyquist)
         b.gain = gain
         switch kind {
         case .lowShelf: b.filterType = .lowShelf

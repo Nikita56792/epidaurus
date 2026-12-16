@@ -135,7 +135,8 @@ impl AudioDecode for TrueHdObjectDecoder {
                 self.renderer.apply_labels(&d.channel_labels);
             }
             if self.acc.first().is_none_or(|p| p.is_empty()) {
-                self.acc_pts = self.next_pts.unwrap_or(0.0);
+                let np = *self.next_pts.get_or_insert(0.0);
+                self.acc_pts = np;
                 if self.mode == RenderMode::Objects {
                     // positions as of the first sample (after this AU's updates apply)
                     self.acc_sources = None;
@@ -145,11 +146,10 @@ impl AudioDecode for TrueHdObjectDecoder {
             if self.mode == RenderMode::Objects && self.acc_sources.is_none() {
                 self.acc_sources = Some(Arc::new(self.renderer.sources(d.channel_count)));
             }
-            if let Some(np) = self.next_pts.as_mut() {
-                *np += d.sample_length as f64 / self.sample_rate as f64;
-            }
+            let np = self.next_pts.get_or_insert(0.0);
+            *np += d.sample_length as f64 / self.sample_rate.max(1) as f64;
             let chunk = if self.mode == RenderMode::Objects { CHUNK_OBJECTS } else { CHUNK_SPEAKERS };
-            if self.acc[0].len() >= chunk {
+            if self.acc.first().is_some_and(|p| p.len() >= chunk) {
                 self.emit(out);
             }
         }
@@ -168,6 +168,7 @@ impl AudioDecode for TrueHdObjectDecoder {
         self.renderer.reset_timing();
         self.acc.clear();
         self.acc_sources = None;
+        self.channels = 0;
         self.next_pts = None;
     }
 

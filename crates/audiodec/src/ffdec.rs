@@ -58,8 +58,18 @@ impl FfAudioDecoder {
                 avcodec_free_context(&mut ctx);
                 return Err(av_error("cannot open audio decoder", ret));
             }
-            let name = std::ffi::CStr::from_ptr((*codec).long_name).to_string_lossy().into_owned();
-            Ok(FfAudioDecoder { ctx, frame: av_frame_alloc(), tb, next_pts: None, name, layout_hint })
+            let raw_name = if !(*codec).long_name.is_null() { (*codec).long_name } else { (*codec).name };
+            let name = if !raw_name.is_null() {
+                std::ffi::CStr::from_ptr(raw_name).to_string_lossy().into_owned()
+            } else {
+                "audio".into()
+            };
+            let frame = av_frame_alloc();
+            if frame.is_null() {
+                avcodec_free_context(&mut ctx);
+                return Err(MediaError::new("av_frame_alloc failed"));
+            }
+            Ok(FfAudioDecoder { ctx, frame, tb, next_pts: None, name, layout_hint })
         }
     }
 
@@ -186,6 +196,7 @@ impl AudioDecode for FfAudioDecoder {
             let _ = self.receive_all(out);
             avcodec_flush_buffers(self.ctx);
         }
+        self.next_pts = None;
     }
 
     fn flush(&mut self) {

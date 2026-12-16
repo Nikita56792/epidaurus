@@ -146,10 +146,13 @@ final class AudioOutput {
     private(set) var format: AudioFormat?
     private(set) var settings: AudioSettings?
     private var env: AVAudioEnvironmentNode?
+    private var spatialMixNodes: [AVAudioSourceNode] = []
     private var objectNodes: [(index: Int, node: AVAudioSourceNode)] = []
+    private var chainNodes: [AVAudioNode] = []
     private var posTimer: DispatchSourceTimer?
-    /// Headphone EQ unit, index of its bass band, and the correction bands.
-    private var headphoneEQ: (unit: AVAudioUnitEQ, bassIndex: Int, correction: [EQBand])?
+    private let posQueue = DispatchQueue(label: "rp.audio.positions", qos: .userInteractive)
+    /// Headphone EQ unit, index of its bass band, full profile correction bands, and whether EQ is currently enabled.
+    private var headphoneEQ: (unit: AVAudioUnitEQ, bassIndex: Int, correction: [EQBand], enabled: Bool)?
     private weak var core: MediaCore?
     /// Seconds from "buffer leaves the IO cycle" to "audible".
     private(set) var latency: Double = 0
@@ -164,14 +167,26 @@ final class AudioOutput {
     /// What the graph currently does, for the UI.
     private(set) var renderDescription = ""
 
+    deinit {
+        stop()
+    }
+
     func stop() {
-        posTimer?.cancel()
-        posTimer = nil
+        if let t = posTimer {
+            posTimer = nil
+            t.cancel()
+            // Drain any in-flight position callback before tearing down nodes or
+            // letting `MediaCore.closeAsync()` free the Rust handle.
+            posQueue.sync {}
+        }
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         engine?.stop()
         engine = nil
         env = nil
+        headphoneEQ = nil
+        spatialMixNodes = []
+        chainNodes = []
         objectNodes = []
         feed = nil
     }
@@ -194,18 +209,28 @@ final class AudioOutput {
         let post = AVAudioMixerNode()
         engine.attach(post)
 
+        let outFmt = engine.outputNode.outputFormat(forBus: 0)
+        let outRate = outFmt.sampleRate
+        let outChannels = Int(outFmt.channelCount)
+        let chainRate = outRate > 0 ? outRate : sr
+        var chainFormat = AVAudioFormat(standardFormatWithSampleRate: chainRate, channels: 2)!
+
         if format.objects {
-            // Every element is its own HRTF point source.
-            let env = makeEnvironment(profile: profile, room: settings.room)
-            engine.attach(env)
-            self.env = env
+            if spatialOut {
+                let env = makeEnvironment(profile: profile, room: settings.room)
+                engine.attach(env)
+                self.env = env
+            }
             let mono = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 1)!
+            let lfeMixer = AVAudioMixerNode()
             let lfeEQ = AVAudioUnitEQ(numberOfBands: 1)
             lfeEQ.bands[0].filterType = .lowPass
             lfeEQ.bands[0].frequency = 120
             lfeEQ.bands[0].bypass = false
             lfeEQ.globalGain = 6 // LFE is recorded 10 dB down; headphone mixes add it back partially
+            engine.attach(lfeMixer)
             engine.attach(lfeEQ)
+            engine.connect(lfeMixer, to: lfeEQ, format: mono)
             engine.connect(lfeEQ, to: post, format: mono)
             let sources = core.sources()
             for i in 0..<format.channels {
@@ -216,13 +241,14 @@ final class AudioOutput {
                 engine.attach(node)
                 let isLFE = i < sources.count && sources[i].isLFE
                 if isLFE {
-                    engine.connect(node, to: lfeEQ, format: mono)
-                } else if spatialOut {
+                    engine.connect(node, to: lfeMixer, format: mono)
+                } else if spatialOut, let env = self.env {
                     engine.connect(node, to: env, format: mono)
                     node.sourceMode = .pointSource
                     node.renderingAlgorithm = profile.kind == .headphones ? .HRTFHQ : .auto
                     node.reverbBlend = settings.room * 0.5
                     if i < sources.count { node.position = Self.point(sources[i]) }
+                    spatialMixNodes.append(node)
                     objectNodes.append((i, node))
                 } else {
                     engine.connect(node, to: post, format: mono)
@@ -230,7 +256,7 @@ final class AudioOutput {
                     objectNodes.append((i, node))
                 }
             }
-            if spatialOut {
+            if spatialOut, let env = self.env {
                 engine.connect(env, to: post, format: stereo)
             }
             if !objectNodes.isEmpty {
@@ -253,8 +279,16 @@ final class AudioOutput {
                 node.sourceMode = AVAudio3DMixingSourceMode.ambienceBed
                 node.renderingAlgorithm = profile.kind == .headphones ? AVAudio3DMixingRenderingAlgorithm.HRTFHQ : .auto
                 node.reverbBlend = settings.room * 0.5
+                spatialMixNodes.append(node)
                 engine.connect(env, to: post, format: stereo)
                 renderDescription = "\(format.layout) → HRTF"
+            } else if profile.kind == .speakers && !spatialOut && format.channels > 2 && outChannels > 2 {
+                // Preserve discrete multichannel speaker layout (5.1 / 7.1 / 7.1.4)
+                // when connected to a multichannel HDMI/USB speaker output.
+                chainFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: chainRate,
+                                            interleaved: false, channelLayout: layout)
+                engine.connect(node, to: post, format: fmt)
+                renderDescription = "\(format.layout) → \(outChannels) кан."
             } else {
                 engine.connect(node, to: post, format: fmt)
                 renderDescription = format.channels > 2 ? "\(format.layout) → стерео" : format.layout
@@ -262,17 +296,20 @@ final class AudioOutput {
         }
 
         // post → [HRTF timbre] → [headphone EQ] → [time stretch] → limiter → out
-        let outRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
-        let chainRate = outRate > 0 ? outRate : sr
         var chain: [AVAudioNode] = [post]
         if env != nil && profile.kind == .headphones {
             chain.append(Self.eqUnit(Profiles.hrtfCompensation, preamp: -1.5, sampleRate: chainRate))
         }
         if profile.kind == .headphones {
-            // correction (optional) + bass shelf, loudness-matched to no EQ
-            let bands = (settings.eq ? profile.eq : []) + [EQBand.bass(settings.bass)]
-            let unit = Self.eqUnit(bands, preamp: EQBand.loudnessMakeup(bands), sampleRate: chainRate)
-            headphoneEQ = (unit, bands.count - 1, settings.eq ? profile.eq : [])
+            // Allocate all correction bands + bass shelf upfront so toggling EQ live
+            // only flips band `bypass` + `globalGain` without rebuilding the graph.
+            let allBands = profile.eq + [EQBand.bass(settings.bass)]
+            let activeBands = (settings.eq ? profile.eq : []) + [EQBand.bass(settings.bass)]
+            let unit = Self.eqUnit(allBands, preamp: EQBand.loudnessMakeup(activeBands), sampleRate: chainRate)
+            if !settings.eq {
+                for i in 0..<profile.eq.count { unit.bands[i].bypass = true }
+            }
+            headphoneEQ = (unit, allBands.count - 1, profile.eq, settings.eq)
             chain.append(unit)
             if settings.eq && !profile.eq.isEmpty { renderDescription += " · EQ" }
         } else {
@@ -288,11 +325,11 @@ final class AudioOutput {
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
         chain.append(limiter)
         for n in chain.dropFirst() { engine.attach(n) }
-        let chainFormat = AVAudioFormat(standardFormatWithSampleRate: chainRate, channels: 2)!
         for (a, b) in zip(chain, chain.dropFirst()) {
             engine.connect(a, to: b, format: chainFormat)
         }
         engine.connect(limiter, to: engine.mainMixerNode, format: chainFormat)
+        chainNodes = chain
         engine.mainMixerNode.outputVolume = settings.muted ? 0 : settings.volume
         engine.prepare()
         self.engine = engine
@@ -365,7 +402,7 @@ final class AudioOutput {
     }
 
     private func startPositionUpdates(nodes: [(index: Int, node: AVAudioSourceNode)], spatial: Bool) {
-        let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "rp.audio.positions", qos: .userInteractive))
+        let t = DispatchSource.makeTimerSource(queue: posQueue)
         t.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
         t.setEventHandler { [weak core = self.core] in
             guard let core else { return }
@@ -389,7 +426,20 @@ final class AudioOutput {
             try engine.start()
         }
         let pl = engine.outputNode.presentationLatency
-        latency = pl.isFinite && pl > 0 && pl < 1 ? pl : OutputDevice.current().latency
+        let hwLat = pl.isFinite && pl > 0 && pl < 1 ? pl : OutputDevice.current().latency
+        // Include internal DSP latency (AVAudioUnitTimePitch, PeakLimiter, HRTF) for accurate lip-sync.
+        var dspLat = 0.0
+        for node in chainNodes {
+            if let au = node as? AVAudioUnit {
+                let l = au.auAudioUnit.latency
+                if l.isFinite && l > 0 && l < 1 { dspLat += l }
+            }
+        }
+        if let env {
+            let l = env.auAudioUnit.latency
+            if l.isFinite && l > 0 && l < 1 { dspLat += l }
+        }
+        latency = hwLat + dspLat
     }
 
     func pause() {
@@ -411,12 +461,41 @@ final class AudioOutput {
         feed?.gate.store(false, ordering: .releasing)
     }
 
+    /// Change room reverb live (no graph rebuild, no glitch).
+    func setRoom(_ room: Float) {
+        settings?.room = room
+        env?.reverbParameters.enable = room > 0.001
+        let blend = room * 0.5
+        for n in spatialMixNodes {
+            n.reverbBlend = blend
+        }
+    }
+
+    /// Toggle headphone correction EQ live (no graph rebuild, no glitch).
+    func setHeadphoneEQ(_ enabled: Bool) {
+        settings?.eq = enabled
+        guard var h = headphoneEQ else { return }
+        h.enabled = enabled
+        headphoneEQ = h
+        for i in 0..<h.correction.count {
+            h.unit.bands[i].bypass = !enabled
+        }
+        let bass = settings?.bass ?? 0
+        let active = (enabled ? h.correction : []) + [EQBand.bass(bass)]
+        h.unit.globalGain = EQBand.loudnessMakeup(active)
+        if !h.correction.isEmpty {
+            let base = renderDescription.replacingOccurrences(of: " · EQ", with: "")
+            renderDescription = enabled ? base + " · EQ" : base
+        }
+    }
+
     /// Change the bass shelf live (no graph rebuild, no glitch).
     func setBass(_ db: Float) {
         settings?.bass = db
         guard let h = headphoneEQ else { return }
         h.unit.bands[h.bassIndex].gain = db
-        h.unit.globalGain = EQBand.loudnessMakeup(h.correction + [EQBand.bass(db)])
+        let active = (h.enabled ? h.correction : []) + [EQBand.bass(db)]
+        h.unit.globalGain = EQBand.loudnessMakeup(active)
     }
 
     func setVolume(_ v: Float, muted: Bool) {

@@ -1,13 +1,13 @@
 import AppKit
 import AVFoundation
 import CoreMedia
+import os
 import QuartzCore
 
 /// Media clock: a CMTimebase driving the display layer, anchored to the audio
 /// output whenever there is audio.
 final class PlaybackClock {
     let timebase: CMTimebase
-    private(set) var rate: Double = 0
 
     init() {
         var tb: CMTimebase?
@@ -16,13 +16,14 @@ final class PlaybackClock {
         CMTimebaseSetRate(timebase, rate: 0)
     }
 
+    var rate: Double { CMTimebaseGetRate(timebase) }
+
     var time: Double {
         let t = CMTimebaseGetTime(timebase)
         return t.isValid ? t.seconds : 0
     }
 
     func set(time: Double, rate: Double) {
-        self.rate = rate
         CMTimebaseSetRateAndAnchorTime(timebase, rate: rate,
                                        anchorTime: CMTime(seconds: time, preferredTimescale: 1_000_000_000),
                                        immediateSourceTime: CMClockGetTime(CMClockGetHostTimeClock()))
@@ -30,7 +31,6 @@ final class PlaybackClock {
 
     /// Media time `media` is (or will be) presented at host time `hostTicks`.
     func anchor(media: Double, hostTicks: UInt64, rate: Double) {
-        self.rate = rate
         CMTimebaseSetRateAndAnchorTime(timebase, rate: rate,
                                        anchorTime: CMTime(seconds: media, preferredTimescale: 1_000_000_000),
                                        immediateSourceTime: CMClockMakeHostTimeFromSystemUnits(hostTicks))
@@ -70,8 +70,11 @@ final class VideoLayerView: NSView {
     override var isFlipped: Bool { true }
 
     var videoAspect: Double {
-        let base = displaySize.height > 0 ? Double(displaySize.width / displaySize.height) : 16 / 9
-        let a = aspectOverride ?? base
+        let base = (displaySize.width > 0 && displaySize.height > 0)
+            ? Double(displaySize.width / displaySize.height)
+            : 16 / 9
+        let raw = aspectOverride ?? base
+        let a = (raw.isFinite && raw > 0) ? raw : 16 / 9
         let quarter = Int((rotation / 90).rounded()) % 2 != 0
         return quarter ? 1 / a : a
     }
@@ -81,6 +84,7 @@ final class VideoLayerView: NSView {
         let b = bounds
         guard b.width > 0, b.height > 0 else { return }
         let a = videoAspect
+        guard a > 0, a.isFinite else { return }
         var w = b.width, h = b.width / a
         if h > b.height {
             h = b.height
@@ -102,12 +106,20 @@ final class VideoLayerView: NSView {
 /// Pulls decoded frames from the core and keeps the display layer fed a
 /// little ahead of the clock.
 final class VideoFeeder {
+    private struct Snapshot {
+        var firstFrame: Double?
+        var eos = false
+        var lastEnd = -Double.infinity
+    }
+
     private let renderer: AVSampleBufferVideoRenderer
     private let clock: PlaybackClock
     private let queue = DispatchQueue(label: "rp.video.feed", qos: .userInteractive)
+    private let snapshotLock = OSAllocatedUnfairLock(initialState: Snapshot())
     private var timer: DispatchSourceTimer?
     private var handle: OpaquePointer?
     private var serial: UInt64 = 0
+    private var generation: UInt64 = 0
     private var formatDesc: CMVideoFormatDescription?
     private var lastPTS = -Double.infinity
     private var lastEnd = -Double.infinity
@@ -117,8 +129,9 @@ final class VideoFeeder {
     private var lookahead = 0.35
 
     /// Main-thread callbacks.
-    var onFirstFrame: ((Double) -> Void)?
-    var onFrameInfo: ((CGSize, HDRKind) -> Void)?
+    var onFirstFrame: ((Double, UInt64, UInt64) -> Void)?
+    var onFrameInfo: ((CGSize, HDRKind, UInt64) -> Void)?
+    var onNeedsRefresh: (() -> Void)?
     private var lastSize = CGSize.zero
     private var lastHDR = HDRKind.sdr
 
@@ -128,12 +141,32 @@ final class VideoFeeder {
         layer.controlTimebase = clock.timebase
     }
 
-    func attach(_ core: MediaCore?, serial: UInt64) {
+    deinit {
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func publishSnapshot() {
+        let ff = firstFrame
+        let e = eos
+        let le = lastEnd
+        snapshotLock.withLock {
+            $0.firstFrame = ff
+            $0.eos = e
+            $0.lastEnd = le
+        }
+    }
+
+    func attach(_ core: MediaCore?, serial: UInt64, generation: UInt64 = 0) {
         queue.sync {
             self.handle = core?.handle
+            self.generation = generation
+            self.formatDesc = nil
+            self.lastSize = .zero
+            self.lastHDR = .sdr
             self.resetLocked(serial: serial)
         }
-        if timer == nil {
+        if core != nil, timer == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now(), repeating: .milliseconds(4), leeway: .milliseconds(1))
             t.setEventHandler { [weak self] in self?.tick() }
@@ -143,8 +176,21 @@ final class VideoFeeder {
     }
 
     func detach() {
+        if let t = timer {
+            timer = nil
+            t.cancel()
+        }
         queue.sync {
             self.handle = nil
+            self.formatDesc = nil
+            self.lastSize = .zero
+            self.lastHDR = .sdr
+            self.lastPTS = -.infinity
+            self.lastEnd = -.infinity
+            self.queuedPTS.removeAll(keepingCapacity: true)
+            self.eos = false
+            self.firstFrame = nil
+            self.publishSnapshot()
             self.renderer.flush(removingDisplayedImage: true, completionHandler: nil)
         }
     }
@@ -157,24 +203,30 @@ final class VideoFeeder {
     private func resetLocked(serial: UInt64) {
         self.serial = serial
         renderer.flush()
+        formatDesc = nil
         lastPTS = -.infinity
         lastEnd = -.infinity
         queuedPTS.removeAll(keepingCapacity: true)
         eos = false
         firstFrame = nil
+        publishSnapshot()
     }
 
-    var firstFramePTS: Double? { queue.sync { firstFrame } }
+    var firstFramePTS: Double? { snapshotLock.withLock { $0.firstFrame } }
 
     /// True once the last frame has been shown.
     var finished: Bool {
-        queue.sync { eos && clock.time >= lastEnd - 0.01 }
+        let s = snapshotLock.withLock { $0 }
+        return s.eos && clock.time >= s.lastEnd - 0.01
     }
 
-    var endOfStream: Bool { queue.sync { eos } }
+    var endOfStream: Bool { snapshotLock.withLock { $0.eos } }
 
     /// The last queued frame is already over: video is starved for data.
-    var waitingForFrame: Bool { queue.sync { !eos && firstFrame != nil && lastEnd < clock.time } }
+    var waitingForFrame: Bool {
+        let s = snapshotLock.withLock { $0 }
+        return !s.eos && s.firstFrame != nil && s.lastEnd < clock.time
+    }
 
     /// Paused frame stepping: show the next frame and move the clock to it.
     func stepForward() -> Double? {
@@ -196,17 +248,33 @@ final class VideoFeeder {
 
     private func tick() {
         guard let h = handle else { return }
-        if renderer.status == .failed {
+        let now = clock.time
+        let rate = clock.rate
+        let playing = rate != 0
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
             formatDesc = nil
+            lastPTS = -.infinity
+            lastEnd = -.infinity
+            queuedPTS.removeAll(keepingCapacity: true)
+            publishSnapshot()
+            if !playing && firstFrame != nil {
+                DispatchQueue.main.async { [weak self] in self?.onNeedsRefresh?() }
+            }
         }
-        let now = clock.time
-        let playing = clock.rate != 0
-        while renderer.isReadyForMoreMediaData {
-            if firstFrame != nil, lastPTS > now + lookahead { break }
+        let effectiveLookahead = lookahead * max(1.0, abs(rate))
+        var pushed = 0
+        while renderer.isReadyForMoreMediaData && pushed < 8 {
+            if firstFrame != nil, lastPTS > now + effectiveLookahead { break }
+            // Cap ahead frames when paused/catching up so 4K buffers never pile up unboundedly.
+            if !playing, firstFrame != nil, queuedPTS.count >= 4 { break }
             var f = rp_video_frame()
             let r = rp_read_video(h, serial, &f)
-            if r == -1 { eos = true; break }
+            if r == -1 {
+                eos = true
+                publishSnapshot()
+                break
+            }
             if r != 1 { break }
             // Behind the clock (decoder could not keep up): skip frames that are
             // already over, as long as a newer one is waiting.
@@ -218,6 +286,7 @@ final class VideoFeeder {
                 }
             }
             enqueue(&f)
+            pushed += 1
         }
     }
 
@@ -251,17 +320,25 @@ final class VideoFeeder {
         let hdr = HDRKind(rawValue: f.hdr) ?? .sdr
         // Big frames: keep fewer queued in the layer.
         lookahead = f.width >= 3000 ? 0.25 : 0.4
+        let gen = generation
+        let ser = serial
         if firstFrame == nil {
             firstFrame = f.pts
             let pts = f.pts
-            DispatchQueue.main.async { self.onFirstFrame?(pts) }
+            DispatchQueue.main.async { self.onFirstFrame?(pts, ser, gen) }
         }
+        publishSnapshot()
         if size != lastSize || hdr != lastHDR {
             lastSize = size
             lastHDR = hdr
-            DispatchQueue.main.async { self.onFrameInfo?(size, hdr) }
+            DispatchQueue.main.async { self.onFrameInfo?(size, hdr, gen) }
         }
     }
+}
+
+/// Weak proxy target so `CADisplayLink` does not retain `RefreshMatcher`.
+private final class DisplayLinkProxy: NSObject {
+    @objc func step(_ link: CADisplayLink) {}
 }
 
 /// Asks the display (ProMotion / Adaptive-Sync VRR) for a refresh rate that is
@@ -269,11 +346,59 @@ final class VideoFeeder {
 /// same number of refreshes (25 fps → 100 Hz, 23.976 → 119.88 Hz).
 final class RefreshMatcher: NSObject {
     private var link: CADisplayLink?
-    private(set) var summary = ""
+    private let proxy = DisplayLinkProxy()
+    private(set) var summary = "" {
+        didSet { if summary != oldValue { onSummaryChange?(summary) } }
+    }
+    var onSummaryChange: ((String) -> Void)?
+    private weak var lastView: NSView?
+    private var lastFPS: Double = 0
+    private var lastActive = false
+    private var wsObservers: [NSObjectProtocol] = []
+    private var ncObservers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        let ws = NSWorkspace.shared.notificationCenter
+        wsObservers.append(ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pauseLink()
+        })
+        wsObservers.append(ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.resumeLink()
+        })
+        wsObservers.append(ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pauseLink()
+        })
+        wsObservers.append(ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.resumeLink()
+        })
+        let nc = NotificationCenter.default
+        ncObservers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pauseLink()
+        })
+        ncObservers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.resumeLink()
+        })
+        ncObservers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.resumeLink()
+        })
+    }
+
+    deinit {
+        pauseLink()
+        for o in wsObservers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        for o in ncObservers { NotificationCenter.default.removeObserver(o) }
+    }
 
     func update(view: NSView, fps: Double, active: Bool) {
-        link?.invalidate()
-        link = nil
+        lastView = view
+        lastFPS = fps
+        lastActive = active
+        apply(view: view, fps: fps, active: active)
+    }
+
+    private func apply(view: NSView, fps: Double, active: Bool) {
+        pauseLink()
         guard let screen = view.window?.screen else { summary = ""; return }
         let maxHz = screen.minimumRefreshInterval > 0 ? 1 / screen.minimumRefreshInterval : Double(screen.maximumFramesPerSecond)
         let minHz = screen.maximumRefreshInterval > 0 ? 1 / screen.maximumRefreshInterval : maxHz
@@ -286,21 +411,44 @@ final class RefreshMatcher: NSObject {
             summary = "\(range) · \(even ? "равномерно" : "неравномерная каденция")"
             return
         }
-        let k = max(1, (maxHz / fps + 0.001).rounded(.down))
-        var target = fps * k
-        if target < minHz { target = fps * (minHz / fps).rounded(.up) }
-        summary = String(format: "%@ · %@ к/с → %.2f Гц (×%.0f)", range, fpsString(fps), target, target / fps)
-        guard active else { return }
-        let l = view.displayLink(target: self, selector: #selector(step))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: Float(target), maximum: Float(target), preferred: Float(target))
+        // Pick the highest integer multiple of `fps` inside [minHz, maxHz].
+        // If no multiple fits (e.g. 240 fps on 120 Hz or 40 fps on 48–60 Hz), fall back to maxHz.
+        let kMax = (maxHz / fps + 0.001).rounded(.down)
+        var target = kMax >= 1 ? fps * kMax : maxHz
+        if target < minHz {
+            let kMin = (minHz / fps).rounded(.up)
+            let cand = fps * kMin
+            target = cand <= maxHz + 0.05 ? min(cand, maxHz) : maxHz
+        }
+        target = min(max(target, minHz), maxHz)
+        let mult = target / fps
+        if abs(mult - mult.rounded()) < 0.02 && mult >= 1 {
+            summary = String(format: "%@ · %@ к/с → %.2f Гц (×%.0f)", range, fpsString(fps), target, mult.rounded())
+        } else {
+            summary = String(format: "%@ · %@ к/с → %.0f Гц", range, fpsString(fps), target)
+        }
+        guard active, NSApp.isActive, !(view.window?.isMiniaturized ?? false) else { return }
+        let l = view.displayLink(target: proxy, selector: #selector(DisplayLinkProxy.step))
+        // Keep min/max flexible (not rigid minimum == maximum) so macOS ProMotion
+        // WindowServer can step down or recover cleanly during transitions/EDR.
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: Float(minHz), maximum: Float(maxHz), preferred: Float(target))
         l.add(to: .main, forMode: .common)
         link = l
     }
 
-    func stop() {
+    private func pauseLink() {
         link?.invalidate()
         link = nil
     }
 
-    @objc private func step(_ l: CADisplayLink) {}
+    private func resumeLink() {
+        guard let v = lastView else { return }
+        apply(view: v, fps: lastFPS, active: lastActive)
+    }
+
+    func stop() {
+        lastActive = false
+        lastView = nil
+        pauseLink()
+    }
 }

@@ -12,3 +12,4 @@ core-foundation = "0.10"
 
 [build-dependencies]
 bindgen = "0.72"
+cc = "1"

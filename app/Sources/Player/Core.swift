@@ -102,7 +102,7 @@ struct Track: Identifiable, Equatable {
             if let h = hdr.label { parts.append(h) }
         case .subtitle:
             parts.append(codec.uppercased())
-            if isForced { parts.append("forced") }
+            if isForced { parts.append("форсированные") }
         }
         if parts.isEmpty { return "#\(id)" }
         return parts.joined(separator: " · ")
@@ -145,6 +145,9 @@ struct Chapter: Identifiable {
 final class MediaCore {
     let handle: OpaquePointer
     private var eventBox: Unmanaged<EventBox>?
+    private var closed = false
+    private let closeLock = NSLock()
+    private static let closeQueue = DispatchQueue(label: "ep.core.close", qos: .userInitiated)
 
     final class EventBox {
         let handler: (Int32, String) -> Void
@@ -161,21 +164,54 @@ final class MediaCore {
         handle = h
     }
 
+    /// Tear down the Rust threads off the main thread so switching/closing media
+    /// never blocks the UI (e.g. during AI inference, network I/O, or VideoToolbox).
+    func closeAsync() {
+        closeLock.lock()
+        guard !closed else { closeLock.unlock(); return }
+        closed = true
+        let h = handle
+        let box = eventBox
+        eventBox = nil
+        closeLock.unlock()
+        rp_set_event_cb(h, nil, nil)
+        Self.closeQueue.async {
+            rp_close(h)
+            box?.release()
+        }
+    }
+
+    /// Synchronous teardown for application quit.
+    func closeSync() {
+        closeLock.lock()
+        guard !closed else { closeLock.unlock(); return }
+        closed = true
+        let h = handle
+        let box = eventBox
+        eventBox = nil
+        closeLock.unlock()
+        rp_set_event_cb(h, nil, nil)
+        rp_close(h)
+        box?.release()
+    }
+
     deinit {
-        rp_set_event_cb(handle, nil, nil)
-        rp_close(handle)
-        eventBox?.release()
+        closeSync()
     }
 
     func setEventHandler(_ h: @escaping (Int32, String) -> Void) {
+        closeLock.lock()
+        guard !closed else { closeLock.unlock(); return }
         let box = Unmanaged.passRetained(EventBox(h))
-        eventBox?.release()
+        let old = eventBox
         eventBox = box
         rp_set_event_cb(handle, { ctx, ev, msg in
             guard let ctx else { return }
             let box = Unmanaged<EventBox>.fromOpaque(ctx).takeUnretainedValue()
             box.handler(ev, msg.map { String(cString: $0) } ?? "")
         }, box.toOpaque())
+        closeLock.unlock()
+        old?.release()
     }
 
     func start() { rp_start(handle) }
@@ -246,8 +282,11 @@ final class MediaCore {
     static var upmixAIAvailable: Bool { rp_upmix_ai_available() != 0 }
 
     func sources(max: Int = 32) -> [SourcePosition] {
+        closeLock.lock()
+        guard !closed else { closeLock.unlock(); return [] }
         var buf = [rp_source](repeating: rp_source(), count: max)
         let n = Int(rp_get_sources(handle, &buf, Int32(max)))
+        closeLock.unlock()
         return buf.prefix(n).map {
             SourcePosition(x: $0.x, y: $0.y, z: $0.z, size: $0.size, isLFE: $0.is_lfe != 0,
                            isBed: $0.is_bed != 0, active: $0.active != 0)
@@ -255,8 +294,11 @@ final class MediaCore {
     }
 
     func objects(at t: Double) -> [AtmosObject] {
+        closeLock.lock()
+        guard !closed else { closeLock.unlock(); return [] }
         var buf = [rp_object](repeating: rp_object(), count: 32)
         let n = Int(rp_get_objects(handle, t, &buf, 32))
+        closeLock.unlock()
         return buf.prefix(n).map {
             AtmosObject(id: $0.id, x: $0.x, y: $0.y, z: $0.z, gain: $0.gain, level: $0.level, isBed: $0.is_bed != 0)
         }

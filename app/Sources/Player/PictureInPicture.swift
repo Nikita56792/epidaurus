@@ -54,9 +54,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureSampleBufferPlaybackDe
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
-        let d = player?.duration ?? 0
-        guard d > 0 else { return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity) }
-        return CMTimeRange(start: .zero, duration: CMTime(seconds: d, preferredTimescale: 1000))
+        guard let p = player, p.hasMedia else { return .invalid }
+        let d = p.duration
+        guard d > 0 else {
+            return CMTimeRange(start: .zero, duration: .positiveInfinity)
+        }
+        let dur = max(d, p.clock.time)
+        return CMTimeRange(start: .zero, duration: CMTime(seconds: dur, preferredTimescale: 1000))
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool {
@@ -68,6 +72,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureSampleBufferPlaybackDe
     func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
         DispatchQueue.main.async {
             self.player?.seek(by: skipInterval.seconds)
+            self.invalidate()
             completionHandler()
         }
     }
@@ -78,6 +83,10 @@ final class PictureInPicture: NSObject, AVPictureInPictureSampleBufferPlaybackDe
         DispatchQueue.main.async { self.onActiveChange?(true) }
     }
 
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        DispatchQueue.main.async { self.onActiveChange?(false) }
+    }
+
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
         DispatchQueue.main.async { self.onActiveChange?(false) }
     }
@@ -85,7 +94,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureSampleBufferPlaybackDe
     func pictureInPictureController(_ c: AVPictureInPictureController,
                                     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
         DispatchQueue.main.async {
-            self.player?.window?.makeKeyAndOrderFront(nil)
+            guard let w = self.player?.window else {
+                completionHandler(false)
+                return
+            }
+            if w.isMiniaturized { w.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
             completionHandler(true)
         }
     }

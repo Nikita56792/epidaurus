@@ -28,8 +28,8 @@ struct TorrentStats: Equatable {
     var complete: Bool { total > 0 && downloaded >= total }
 }
 
-/// One torrent in the shared session (librqbit in the core), polled for
-/// progress while the player uses it.
+/// One torrent in the shared session (libtorrent-rasterbar in the core), polled
+/// for progress while the player uses it.
 final class TorrentSession: ObservableObject {
     let id: Int32
     let source: String
@@ -38,7 +38,16 @@ final class TorrentSession: ObservableObject {
     /// Downloaded fraction (0…1) of the current file in equal byte buckets.
     @Published private(set) var fileMap: [Double] = []
     var currentFile: Int? {
-        didSet { if currentFile != oldValue { fileMap = []; refresh() } }
+        didSet {
+            if currentFile != oldValue {
+                fileMap = []
+                if pollInFlight {
+                    needsRefreshAgain = true
+                } else {
+                    refresh()
+                }
+            }
+        }
     }
     var onReady: (() -> Void)? {
         didSet { announceIfNeeded() }
@@ -48,7 +57,13 @@ final class TorrentSession: ObservableObject {
     }
 
     private var timer: Timer?
-    private var announced = false
+    private var announcedReady = false
+    private var announcedFailure = false
+    private var removed = false
+    private var pollInFlight = false
+    private var needsRefreshAgain = false
+    private var activity: NSObjectProtocol?
+    private static let pollQueue = DispatchQueue(label: "ep.torrent.poll", qos: .utility)
 
     private static var configured = false
 
@@ -58,7 +73,24 @@ final class TorrentSession: ObservableObject {
     }
 
     static func isTorrent(_ url: URL) -> Bool {
-        url.scheme == "magnet" || url.pathExtension.lowercased() == "torrent"
+        url.scheme?.lowercased() == "magnet" || url.pathExtension.lowercased() == "torrent"
+    }
+
+    private func ensureActivity() {
+        guard activity == nil, !removed else { return }
+        // Prevent macOS App Nap & E-core timer coalescing from throttling
+        // libtorrent network I/O when the player is backgrounded or buffering.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Active BitTorrent streaming download"
+        )
+    }
+
+    private func endActivity() {
+        if let act = activity {
+            ProcessInfo.processInfo.endActivity(act)
+            activity = nil
+        }
     }
 
     /// Start adding a magnet link, URL of a .torrent or local .torrent path.
@@ -74,13 +106,17 @@ final class TorrentSession: ObservableObject {
         }
         self.id = id
         self.source = source
+        ensureActivity()
         refresh()
         let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        endActivity()
+    }
 
     var mediaFiles: [TorrentFile] {
         files.filter(\.isMedia).sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -102,61 +138,110 @@ final class TorrentSession: ObservableObject {
 
     /// Download only `file`; pieces around the playback position come first.
     func select(_ file: TorrentFile) {
-        rp_torrent_select(id, Int32(file.index))
+        ensureActivity()
+        _ = rp_torrent_select(id, Int32(file.index))
         currentFile = file.index
     }
 
     func refresh() {
-        var s = rp_torrent_info()
-        guard rp_torrent_status(id, &s) == 0 else { return }
-        var st = TorrentStats()
-        st.state = TorrentStats.State(rawValue: s.state) ?? .resolving
-        st.name = cString(s.name)
-        st.total = s.total
-        st.downloaded = s.downloaded
-        st.downSpeed = s.down_speed
-        st.upSpeed = s.up_speed
-        st.peers = Int(s.peers)
-        st.peersSeen = Int(s.peers_seen)
-        st.webseeds = Int(s.webseeds)
-        st.webseedsActive = Int(s.webseeds_active)
-        st.error = cString(s.error)
-        st.folder = cString(s.folder)
-        if files.count != Int(s.file_count) {
-            files = (0..<s.file_count).compactMap { i in
-                var f = rp_torrent_entry()
-                guard rp_torrent_file(id, i, &f) == 0 else { return nil }
-                return TorrentFile(index: Int(i), path: cString(f.name), size: f.size, isMedia: f.is_media != 0)
+        guard !removed, !pollInFlight else { return }
+        pollInFlight = true
+        let id = self.id
+        let knownFiles = self.files.count
+        let cur = self.currentFile
+        Self.pollQueue.async { [weak self] in
+            var s = rp_torrent_info()
+            let ok = rp_torrent_status(id, &s) == 0
+            var newFiles: [TorrentFile]?
+            var newMap: [Double]?
+            if ok {
+                if knownFiles != Int(s.file_count), s.file_count > 0 {
+                    newFiles = (0..<s.file_count).compactMap { i in
+                        var f = rp_torrent_entry()
+                        guard rp_torrent_file(id, i, &f) == 0 else { return nil }
+                        return TorrentFile(index: Int(i), path: cString(f.name), size: f.size, isMedia: f.is_media != 0)
+                    }
+                }
+                if let cur {
+                    var map = [UInt8](repeating: 0, count: 240)
+                    if rp_torrent_file_map(id, Int32(cur), &map, Int32(map.count)) == 0 {
+                        newMap = map.map { Double($0) / 255 }
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pollInFlight = false
+                let rerun = self.needsRefreshAgain
+                self.needsRefreshAgain = false
+                guard !self.removed, ok else { return }
+                var st = TorrentStats()
+                st.state = TorrentStats.State(rawValue: s.state) ?? .resolving
+                st.name = cString(s.name)
+                st.total = s.total
+                st.downloaded = s.downloaded
+                st.downSpeed = s.down_speed
+                st.upSpeed = s.up_speed
+                st.peers = Int(s.peers)
+                st.peersSeen = Int(s.peers_seen)
+                st.webseeds = Int(s.webseeds)
+                st.webseedsActive = Int(s.webseeds_active)
+                st.error = cString(s.error)
+                st.folder = cString(s.folder)
+                if let newFiles { self.files = newFiles }
+                if st != self.stats { self.stats = st }
+                // Only apply `newMap` if `currentFile` did not switch while the poll was in flight.
+                if cur == self.currentFile, let newMap, newMap != self.fileMap {
+                    self.fileMap = newMap
+                }
+                if st.complete || st.state == .failed {
+                    self.endActivity()
+                } else {
+                    self.ensureActivity()
+                }
+                if st.state == .failed {
+                    self.timer?.invalidate()
+                    self.timer = nil
+                }
+                self.announceIfNeeded()
+                if rerun { self.refresh() }
             }
         }
-        if st != stats { stats = st }
-        if let cur = currentFile {
-            var map = [UInt8](repeating: 0, count: 240)
-            if rp_torrent_file_map(id, Int32(cur), &map, Int32(map.count)) == 0 {
-                let m = map.map { Double($0) / 255 }
-                if m != fileMap { fileMap = m }
-            }
-        }
-        announceIfNeeded()
     }
 
     private func announceIfNeeded() {
-        guard !announced else { return }
-        if stats.state == .ready, let cb = onReady {
-            announced = true
+        if stats.state == .ready, !announcedReady, let cb = onReady {
+            announcedReady = true
             cb()
-        } else if stats.state == .failed, let cb = onFailure {
-            announced = true
-            cb(stats.error)
+        } else if stats.state == .failed, !announcedFailure, let cb = onFailure {
+            announcedFailure = true
+            cb(stats.error.isEmpty ? "ошибка торрента" : stats.error)
         }
     }
 
     /// Stop the torrent; optionally delete what was downloaded.
     func remove(deleteFiles: Bool) {
+        removed = true
         timer?.invalidate()
         timer = nil
+        endActivity()
         let id = id
-        DispatchQueue.global(qos: .utility).async { rp_torrent_remove(id, deleteFiles ? 1 : 0) }
+        Self.pollQueue.async { rp_torrent_remove(id, deleteFiles ? 1 : 0) }
+    }
+
+    /// Synchronous teardown for `applicationWillTerminate`: drains any in-flight
+    /// poll before removing the torrent and shutting down libtorrent.
+    func shutdownSync(deleteFiles: Bool) {
+        removed = true
+        timer?.invalidate()
+        timer = nil
+        endActivity()
+        let id = id
+        Self.pollQueue.sync {
+            if deleteFiles {
+                rp_torrent_remove(id, 1)
+            }
+        }
     }
 }
 

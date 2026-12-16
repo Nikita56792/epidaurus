@@ -212,14 +212,42 @@ impl VvcDecoder {
         unsafe {
             match pkt {
                 Some(p) if !self.bsf.is_null() => {
-                    let r = av_bsf_send_packet(self.bsf, p.as_ptr() as *mut AVPacket);
+                    let raw = &*p.as_ptr();
+                    // Empty packet signals EOF to av_bsf_send_packet; ignore it.
+                    if raw.data.is_null() && raw.size == 0 && raw.side_data_elems == 0 {
+                        return Ok(true);
+                    }
+                    // av_bsf_send_packet takes ownership and resets the passed AVPacket,
+                    // so pass a ref-counted copy rather than mutating `&Packet`.
+                    let tmp = av_packet_alloc();
+                    if tmp.is_null() {
+                        return Err(MediaError::new("VVdeC: out of memory allocating packet"));
+                    }
+                    let ref_r = av_packet_ref(tmp, p.as_ptr());
+                    if ref_r < 0 {
+                        let mut tp = tmp;
+                        av_packet_free(&mut tp);
+                        return Ok(true);
+                    }
+                    let r = av_bsf_send_packet(self.bsf, tmp);
+                    let mut tp = tmp;
+                    av_packet_free(&mut tp);
                     if r < 0 {
                         return Ok(true); // malformed packet: skip it
                     }
+                    // Always drain all BSF output packets so the BSF never wedges on EAGAIN.
+                    let mut first_err: Option<MediaError> = None;
                     while av_bsf_receive_packet(self.bsf, self.bsf_pkt) >= 0 {
                         let res = self.decode_au(self.bsf_pkt);
                         av_packet_unref(self.bsf_pkt);
-                        res?;
+                        if let Err(e) = res {
+                            if first_err.is_none() {
+                                first_err = Some(e);
+                            }
+                        }
+                    }
+                    if let Some(e) = first_err {
+                        return Err(e);
                     }
                 }
                 Some(p) => self.decode_au(p.as_ptr())?,
@@ -313,6 +341,13 @@ impl VvcDecoder {
     }
 
     unsafe fn drain(&mut self) -> MediaResult<()> {
+        if !self.bsf.is_null() {
+            let _ = av_bsf_send_packet(self.bsf, ptr::null_mut());
+            while av_bsf_receive_packet(self.bsf, self.bsf_pkt) >= 0 {
+                let _ = self.decode_au(self.bsf_pkt);
+                av_packet_unref(self.bsf_pkt);
+            }
+        }
         if self.dec.is_null() {
             return Ok(());
         }
@@ -379,7 +414,10 @@ impl VvcDecoder {
             .as_ref()
             .and_then(|p| p.create())
             .ok_or_else(|| MediaError::new("CVPixelBuffer allocation failed"))?;
-        CVPixelBufferLockBaseAddress(pb, 0);
+        if CVPixelBufferLockBaseAddress(pb, 0) != 0 {
+            CFRelease(pb as *const std::ffi::c_void);
+            return Err(MediaError::new("CVPixelBufferLockBaseAddress failed"));
+        }
         let planes = Planes::of(f, pb);
         if wide {
             planes.to_p010(16 - f.bitDepth.clamp(8, 16));

@@ -5,6 +5,20 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    // Compile native Apple Silicon Metal Dolby Vision Profile 5 RPU renderer.
+    println!("cargo:rerun-if-changed=metal/dovi_metal.mm");
+    cc::Build::new()
+        .file("metal/dovi_metal.mm")
+        .cpp(true)
+        .flag("-ObjC++")
+        .flag("-fobjc-arc")
+        .flag("-std=c++17")
+        .warnings(false)
+        .compile("rp_dovi_mtl");
+    println!("cargo:rustc-link-lib=framework=Metal");
+    println!("cargo:rustc-link-lib=framework=CoreVideo");
+    println!("cargo:rustc-link-lib=framework=Foundation");
+
     println!("cargo::rustc-check-cfg=cfg(have_vvdec)");
     println!("cargo:rerun-if-env-changed=REALGAME_VVDEC_PREFIX");
     let prefix =

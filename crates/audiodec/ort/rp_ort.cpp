@@ -175,62 +175,59 @@ rport_ctx* rport_new(char const* model_path, char const* cache_dir, int32_t allo
         return nullptr;
     }
 
+    auto check_free = [&](OrtStatus* s) -> bool {
+        if (s) {
+            api->ReleaseStatus(s);
+            return false;
+        }
+        return true;
+    };
+
     OrtAllocator* alloc = nullptr;
-    st = api->GetAllocatorWithDefaultOptions(&alloc);
-    if (!st && alloc) {
+    if (check_free(api->GetAllocatorWithDefaultOptions(&alloc)) && alloc) {
         char* in_name = nullptr;
-        if (OrtStatus* s2 = api->SessionGetInputName(ctx->session, 0, alloc, &in_name)) {
-            api->ReleaseStatus(s2);
-        } else if (in_name) {
+        if (check_free(api->SessionGetInputName(ctx->session, 0, alloc, &in_name)) && in_name) {
             ctx->input_name = in_name;
-            (void)api->AllocatorFree(alloc, in_name);
+            check_free(api->AllocatorFree(alloc, in_name));
         }
         char* out_name = nullptr;
-        if (OrtStatus* s2 = api->SessionGetOutputName(ctx->session, 0, alloc, &out_name)) {
-            api->ReleaseStatus(s2);
-        } else if (out_name) {
+        if (check_free(api->SessionGetOutputName(ctx->session, 0, alloc, &out_name)) && out_name) {
             ctx->output_name = out_name;
-            (void)api->AllocatorFree(alloc, out_name);
+            check_free(api->AllocatorFree(alloc, out_name));
         }
-    } else if (st) {
-        api->ReleaseStatus(st);
     }
     if (ctx->input_name.empty()) ctx->input_name = "mix";
     if (ctx->output_name.empty()) ctx->output_name = "stems";
 
     // Inspect input/output static dimensions ([1, 2, N] -> [1, S, 2, N]).
     OrtTypeInfo* ti = nullptr;
-    if (OrtStatus* s2 = api->SessionGetInputTypeInfo(ctx->session, 0, &ti); !s2 && ti) {
+    if (check_free(api->SessionGetInputTypeInfo(ctx->session, 0, &ti)) && ti) {
         const OrtTensorTypeAndShapeInfo* si = nullptr;
-        if (!api->CastTypeInfoToTensorInfo(ti, &si) && si) {
+        if (check_free(api->CastTypeInfoToTensorInfo(ti, &si)) && si) {
             size_t ndims = 0;
-            if (!api->GetDimensionsCount(si, &ndims) && ndims == 3) {
+            if (check_free(api->GetDimensionsCount(si, &ndims)) && ndims == 3) {
                 std::vector<int64_t> dims(ndims);
-                if (!api->GetDimensions(si, dims.data(), ndims) && dims[2] > 0) {
+                if (check_free(api->GetDimensions(si, dims.data(), ndims)) && dims[2] > 0) {
                     ctx->segment_samples = int32_t(dims[2]);
                 }
             }
         }
         api->ReleaseTypeInfo(ti);
-    } else if (s2) {
-        api->ReleaseStatus(s2);
     }
 
     ti = nullptr;
-    if (OrtStatus* s2 = api->SessionGetOutputTypeInfo(ctx->session, 0, &ti); !s2 && ti) {
+    if (check_free(api->SessionGetOutputTypeInfo(ctx->session, 0, &ti)) && ti) {
         const OrtTensorTypeAndShapeInfo* si = nullptr;
-        if (!api->CastTypeInfoToTensorInfo(ti, &si) && si) {
+        if (check_free(api->CastTypeInfoToTensorInfo(ti, &si)) && si) {
             size_t ndims = 0;
-            if (!api->GetDimensionsCount(si, &ndims) && ndims == 4) {
+            if (check_free(api->GetDimensionsCount(si, &ndims)) && ndims == 4) {
                 std::vector<int64_t> dims(ndims);
-                if (!api->GetDimensions(si, dims.data(), ndims) && dims[1] > 0) {
+                if (check_free(api->GetDimensions(si, dims.data(), ndims)) && dims[1] > 0) {
                     ctx->stems = int32_t(dims[1]);
                 }
             }
         }
         api->ReleaseTypeInfo(ti);
-    } else if (s2) {
-        api->ReleaseStatus(s2);
     }
 
     return ctx;
@@ -287,9 +284,30 @@ int32_t rport_run(rport_ctx* ctx, float const* mix, int32_t n_samples,
         api->ReleaseValue(out_val);
         return -1;
     }
+    ONNXTensorElementDataType elem_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    st = api->GetTensorElementType(si, &elem_type);
+    if (st) {
+        put_str(err, errlen, api->GetErrorMessage(st));
+        api->ReleaseStatus(st);
+        api->ReleaseTensorTypeAndShapeInfo(si);
+        api->ReleaseValue(out_val);
+        return -1;
+    }
     size_t total = 0;
-    (void)api->GetTensorShapeElementCount(si, &total);
+    st = api->GetTensorShapeElementCount(si, &total);
     api->ReleaseTensorTypeAndShapeInfo(si);
+    if (st) {
+        put_str(err, errlen, api->GetErrorMessage(st));
+        api->ReleaseStatus(st);
+        api->ReleaseValue(out_val);
+        return -1;
+    }
+    size_t expected = size_t(ctx->stems) * 2 * size_t(n_samples);
+    if (elem_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || total != expected) {
+        put_str(err, errlen, "unexpected output tensor type or shape");
+        api->ReleaseValue(out_val);
+        return -1;
+    }
 
     float* data = nullptr;
     st = api->GetTensorMutableData(out_val, reinterpret_cast<void**>(&data));

@@ -27,8 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var bag = Set<AnyCancellable>()
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
+    private var mouseMonitor: Any?
     private var pendingOpen: [URL] = []
     private var launched = false
+    private var terminating = false
 
     // MARK: lifecycle
 
@@ -43,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         player.$controlsVisible.sink { [weak self] v in self?.setTitlebar(visible: v) }.store(in: &bag)
         player.$videoSize.removeDuplicates().sink { [weak self] s in
             DispatchQueue.main.async { self?.videoSizeChanged(s) }
+        }.store(in: &bag)
+        player.$aspectOverride.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateWindowAspect() }
         }.store(in: &bag)
         player.$title.sink { [weak self] t in self?.playerWindow?.title = t.isEmpty ? "Epidaurus" : t }.store(in: &bag)
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
@@ -62,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if launched { openMedia(urls) } else { pendingOpen += urls }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { showWelcome() }
@@ -70,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        terminating = true
         player.applicationWillTerminate()
     }
 
@@ -106,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.collectionBehavior = [.fullScreenPrimary, .managed]
         w.minSize = NSSize(width: 480, height: 270)
         w.delegate = self
+        w.acceptsMouseMovedEvents = true
         w.contentView = NSHostingView(rootView: PlayerView(player: player))
         w.center()
         w.setFrameAutosaveName("EpidaurusWindow")
@@ -116,10 +123,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func openMedia(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        // If only subtitle files were passed while no media is open, don't trap
+        // the user on a blank player window.
+        let allSubs = urls.allSatisfy { !TorrentSession.isTorrent($0) && PlayerController.subtitleExtensions.contains($0.pathExtension.lowercased()) }
+        if allSubs && !player.hasMedia {
+            return
+        }
         let w = ensurePlayerWindow()
         welcomeWindow?.orderOut(nil)
         w.makeKeyAndOrderFront(nil)
         player.open(urls)
+    }
+
+    private func updateWindowAspect() {
+        guard let w = playerWindow, let size = player.videoSize, size.width > 0, size.height > 0 else { return }
+        let a = player.videoView.videoAspect
+        guard a > 0, a.isFinite else { return }
+        w.contentAspectRatio = NSSize(width: a * 1000, height: 1000)
     }
 
     private func setTitlebar(visible: Bool) {
@@ -147,7 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let maxW = screen.width * 0.8, maxH = screen.height * 0.8
             let scale = min(1, maxW / target.width, maxH / target.height)
             target = CGSize(width: target.width * scale, height: target.height * scale)
-            if target.width < 640 { target = CGSize(width: 640, height: 640 * video.height / video.width) }
+            if target.width < 640 {
+                let candidateH = 640 * video.height / video.width
+                if candidateH <= maxH {
+                    target = CGSize(width: 640, height: candidateH)
+                } else {
+                    let s2 = min(maxW / video.width, maxH / video.height)
+                    target = CGSize(width: video.width * s2, height: video.height * s2)
+                }
+            }
         } else {
             let cur = w.contentRect(forFrameRect: w.frame).size
             target = CGSize(width: cur.width, height: cur.width * video.height / video.width)
@@ -165,9 +193,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === playerWindow else { return }
-        player.close()
+        NSCursor.setHiddenUntilMouseMoves(false)
         playerWindow = nil
-        showWelcome()
+        // Closing the player window / file exits the app completely instead of
+        // keeping it alive in the background or reopening the welcome window.
+        // Dispatch to the next runloop tick so AppKit finishes unwinding window close,
+        // then `applicationWillTerminate` performs synchronous resume save + teardown.
+        if !terminating {
+            terminating = true
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard notification.object as? NSWindow === playerWindow else { return }
+        player.windowDidResignKey()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        guard notification.object as? NSWindow === playerWindow else { return }
+        player.updateRefresh()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard notification.object as? NSWindow === playerWindow else { return }
+        player.updateRefresh()
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { player.setFullscreen(true) }
@@ -180,11 +230,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self, NSApp.keyWindow === self.playerWindow else { return e }
             return self.handleKey(e) ? nil : e
         }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in
+            guard let self, let w = self.playerWindow, e.window === w, self.player.hasMedia else { return e }
+            let p = e.locationInWindow
+            if w.contentView?.bounds.contains(p) == true {
+                self.player.handleMouseMoved(at: p)
+            }
+            return e
+        }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             guard let self, let w = self.playerWindow, e.window === w, self.player.hasMedia else { return e }
             let p = e.locationInWindow
             let content = w.contentView?.bounds ?? .zero
             if self.player.sidebar != nil, p.x > content.width - 320 { return e }
+            if e.phase == .ended || e.phase == .cancelled {
+                self.accumulatedSeek = 0
+            }
+            // Ignore trackpad inertial momentum so lifting fingers doesn't fire
+            // a burst of redundant FFmpeg seeks or coasting volume.
+            guard e.momentumPhase.isEmpty else { return nil }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             let k = e.hasPreciseScrollingDeltas ? 1.0 : 10.0
             if abs(dx) > abs(dy) {
@@ -205,41 +269,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func handleKey(_ e: NSEvent) -> Bool {
         let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
-        if flags.contains(.command) { return false }
+        // Never hijack Cmd / Ctrl / Option shortcuts.
+        if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) { return false }
         let shift = flags.contains(.shift)
+        if e.keyCode == 53, player.errorMessage != nil {
+            playerWindow?.performClose(nil)
+            return true
+        }
         guard player.hasMedia else { return false }
+        // Match physical ANSI keyCodes so ALL shortcuts work identically on
+        // Russian, English, and any other keyboard layout.
         switch e.keyCode {
-        case 49: player.togglePlay() // space
+        case 49: player.togglePlay() // Space
         case 123: player.seek(by: shift ? -1 : -5) // ←
         case 124: player.seek(by: shift ? 1 : 5) // →
         case 126: player.adjustVolume(0.05) // ↑
         case 125: player.adjustVolume(-0.05) // ↓
-        case 53: // esc
+        case 53: // Esc
             if player.isFullscreen { playerWindow?.toggleFullScreen(nil) } else if player.sidebar != nil { player.sidebar = nil } else { return false }
-        case 36: playerWindow?.toggleFullScreen(nil) // return
-        default:
-            switch e.charactersIgnoringModifiers?.lowercased() {
-            case "f": playerWindow?.toggleFullScreen(nil)
-            case "m": player.toggleMute()
-            case "s", "v": player.cycle(.subtitle)
-            case "a", "#": player.cycle(.audio)
-            case ".": player.stepFrame()
-            case ",": player.stepBack()
-            case "[": player.setSpeed(player.speed - 0.1)
-            case "]": player.setSpeed(player.speed + 0.1)
-            case "\\": player.setSpeed(1)
-            case "i": player.sidebar = player.sidebar == .video ? nil : .video
-            case "p": player.sidebar = player.sidebar == .playlist ? nil : .playlist
-            case "h": player.setSpatial(!player.spatial)
-            case "u": player.cycleUpmixMode()
-            case "z": player.setSubDelay(player.subDelay - 0.1)
-            case "x": player.setSubDelay(player.subDelay + 0.1)
-            case "-": player.setAudioDelay(player.audioDelay - 0.02)
-            case "=", "+": player.setAudioDelay(player.audioDelay + 0.02)
-            case "n": player.next()
-            case "b": player.previous()
-            default: return false
-            }
+        case 36: playerWindow?.toggleFullScreen(nil) // Return
+        case 3: playerWindow?.toggleFullScreen(nil) // F / А
+        case 46: player.toggleMute() // M / Ь
+        case 1, 9: player.cycle(.subtitle) // S / Ы, V / М
+        case 0: player.cycle(.audio) // A / Ф
+        case 20 where shift: player.cycle(.audio) // # (Shift+3)
+        case 47: player.stepFrame() // . / Ю
+        case 43: player.stepBack() // , / Б
+        case 33: player.setSpeed(player.speed - 0.1) // [ / Х
+        case 30: player.setSpeed(player.speed + 0.1) // ] / Ъ
+        case 42: player.setSpeed(1) // \
+        case 34: player.sidebar = player.sidebar == .video ? nil : .video // I / Ш
+        case 35: player.sidebar = player.sidebar == .playlist ? nil : .playlist // P / З
+        case 4: player.setSpatial(!player.spatial) // H / Р
+        case 32: player.cycleUpmixMode() // U / Г
+        case 6: player.setSubDelay(player.subDelay - 0.1) // Z / Я
+        case 7: player.setSubDelay(player.subDelay + 0.1) // X / Ч
+        case 27: player.setAudioDelay(player.audioDelay - 0.02) // -
+        case 24: player.setAudioDelay(player.audioDelay + 0.02) // = / +
+        case 45: player.next() // N / Т
+        case 11: player.previous() // B / И
+        default: return false
         }
         player.revealControls()
         return true
@@ -275,12 +344,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         a.informativeText = "HTTP(S), HLS (.m3u8), RTSP и другие потоки FFmpeg, а также magnet-ссылки и ссылки на .torrent."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
         field.placeholderString = "https://…"
-        if let s = NSPasteboard.general.string(forType: .string), s.contains("://") { field.stringValue = s }
+        if let raw = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.contains("://") || raw.lowercased().hasPrefix("magnet:") { field.stringValue = raw }
         a.accessoryView = field
         a.addButton(withTitle: "Открыть")
         a.addButton(withTitle: "Отмена")
         a.window.initialFirstResponder = field
-        guard a.runModal() == .alertFirstButtonReturn, let u = URL(string: field.stringValue.trimmingCharacters(in: .whitespaces)),
+        guard a.runModal() == .alertFirstButtonReturn,
+              let u = URL(string: field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
               u.scheme != nil else { return }
         openMedia([u])
     }
@@ -293,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
         field.placeholderString = "magnet:?xt=urn:btih:…"
         if let s = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           s.hasPrefix("magnet:") || (s.hasPrefix("http") && s.lowercased().contains(".torrent")) {
+           s.lowercased().hasPrefix("magnet:") || (s.lowercased().hasPrefix("http") && s.lowercased().contains(".torrent")) {
             field.stringValue = s
         }
         a.accessoryView = field
@@ -383,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSMenuItem(title: "Открыть торрент…", action: #selector(openTorrentPanel(_:)), keyEquivalent: "t"),
             recentItem,
             .separator(),
-            NSMenuItem(title: "Загрузить субтитры…", action: #selector(loadSubtitles(_:)), keyEquivalent: ""),
+            item("Загрузить субтитры…", "", []) { self.loadSubtitles(nil) },
             .separator(),
             NSMenuItem(title: "Окно приветствия", action: #selector(showWelcomeWindow(_:)), keyEquivalent: "1"),
             NSMenuItem(title: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
@@ -442,7 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         _ = top("Субтитры", [
             item("Следующие субтитры", "s", []) { p.cycle(.subtitle) },
             item("Выключить субтитры", "", []) { p.disableSubtitles() },
-            NSMenuItem(title: "Загрузить файл…", action: #selector(loadSubtitles(_:)), keyEquivalent: ""),
+            item("Загрузить файл…", "", []) { self.loadSubtitles(nil) },
             .separator(),
             item("Субтитры раньше на 0,1 с", "z", []) { p.setSubDelay(p.subDelay - 0.1) },
             item("Субтитры позже на 0,1 с", "x", []) { p.setSubDelay(p.subDelay + 0.1) },
@@ -459,10 +530,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func scaleWindow(_ k: Double) {
         guard let w = playerWindow, let s = player.videoSize, !w.styleMask.contains(.fullScreen) else { return }
+        let rot = Int((player.rotation / 90).rounded()) % 2 != 0
+        let video = rot ? CGSize(width: s.height, height: s.width) : s
         let scale = (w.screen?.backingScaleFactor ?? 2)
-        let size = NSSize(width: s.width * k / scale, height: s.height * k / scale)
+        var size = NSSize(width: video.width * k / scale, height: video.height * k / scale)
+        let screen = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if size.width > screen.width || size.height > screen.height {
+            let fit = min(screen.width / size.width, screen.height / size.height)
+            size = NSSize(width: size.width * fit, height: size.height * fit)
+        }
         var f = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         f.origin = NSPoint(x: w.frame.midX - f.width / 2, y: w.frame.midY - f.height / 2)
+        f.origin.x = max(screen.minX, min(f.origin.x, screen.maxX - f.width))
+        f.origin.y = max(screen.minY, min(f.origin.y, screen.maxY - f.height))
         w.setFrame(f, display: true, animate: true)
     }
 }

@@ -202,6 +202,10 @@ pub struct AqState {
     eos: Option<u64>,
     /// Object positions of the chunk most recently read.
     sources: Option<Arc<Vec<SourcePos>>>,
+    /// Consumed chunks parked by the RT audio thread and freed on non-RT threads
+    /// (`push` / `clear`), avoiding `free()` inside the CoreAudio render callback.
+    trash_chunks: Vec<AudioChunk>,
+    trash_sources: Vec<Arc<Vec<SourcePos>>>,
 }
 
 #[derive(Default)]
@@ -216,13 +220,43 @@ impl AudioQueue {
     }
 
     pub fn push(&self, c: AudioChunk, serial: u64) {
-        let mut st = lock(&self.st);
-        if st.sources.is_none() && c.sources.is_some() {
-            st.sources = c.sources.clone();
-        }
-        st.frames += c.frames;
-        st.rate = c.sample_rate;
-        st.chunks.push_back((c, serial));
+        let (old_chunks, old_sources) = {
+            let mut st = lock(&self.st);
+            if st.sources.is_none() && c.sources.is_some() {
+                st.sources = c.sources.clone();
+            }
+            st.frames += c.frames;
+            st.rate = c.sample_rate;
+            st.chunks.push_back((c, serial));
+            // Pre-reserve trash capacity on the non-RT decoder thread so the RT
+            // thread never allocates when parking consumed chunks.
+            let tc = if !st.trash_chunks.is_empty() {
+                let mut v = Vec::with_capacity(64);
+                std::mem::swap(&mut v, &mut st.trash_chunks);
+                v
+            } else {
+                let cap = st.trash_chunks.capacity();
+                if cap < 64 {
+                    st.trash_chunks.reserve(64 - cap);
+                }
+                Vec::new()
+            };
+            let ts = if !st.trash_sources.is_empty() {
+                let mut v = Vec::with_capacity(32);
+                std::mem::swap(&mut v, &mut st.trash_sources);
+                v
+            } else {
+                let cap = st.trash_sources.capacity();
+                if cap < 32 {
+                    st.trash_sources.reserve(32 - cap);
+                }
+                Vec::new()
+            };
+            (tc, ts)
+        };
+        // Drop consumed heap memory outside the mutex and off the RT thread.
+        drop(old_chunks);
+        drop(old_sources);
     }
 
     pub fn set_sources(&self, src: Option<Arc<Vec<SourcePos>>>) {
@@ -235,13 +269,32 @@ impl AudioQueue {
         lock(&self.st).eos = Some(serial);
     }
 
+    /// Clear queued audio on seek/reconfigure. Keeps `sources` when
+    /// `keep_sources` is true so `rebuildAudio()` after a seek still knows
+    /// which channel is LFE instead of misrouting it to HRTF.
+    pub fn clear_with(&self, keep_sources: bool) {
+        let (old_chunks, old_trash_chunks, old_trash_sources) = {
+            let mut st = lock(&self.st);
+            let oc = std::mem::take(&mut st.chunks);
+            let otc = std::mem::take(&mut st.trash_chunks);
+            let ots = std::mem::take(&mut st.trash_sources);
+            st.trash_chunks.reserve(64);
+            st.trash_sources.reserve(32);
+            st.offset = 0;
+            st.frames = 0;
+            st.eos = None;
+            if !keep_sources {
+                st.sources = None;
+            }
+            (oc, otc, ots)
+        };
+        drop(old_chunks);
+        drop(old_trash_chunks);
+        drop(old_trash_sources);
+    }
+
     pub fn clear(&self) {
-        let mut st = lock(&self.st);
-        st.chunks.clear();
-        st.offset = 0;
-        st.frames = 0;
-        st.eos = None;
-        st.sources = None;
+        self.clear_with(false);
     }
 
     pub fn sources(&self) -> Option<Arc<Vec<SourcePos>>> {
@@ -252,7 +305,13 @@ impl AudioQueue {
     /// Copy up to `frames` samples into `planes`. Returns (copied, pts of the
     /// first copied sample, end of stream reached).
     pub fn read(&self, planes: &[*mut f32], frames: usize, serial: u64) -> (usize, f64, bool) {
-        let mut guard = lock(&self.st);
+        let mut guard = match self.st.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            // Never block the CoreAudio real-time thread on contention; return 0
+            // frames (silence) for this callback slice if a non-RT thread briefly holds the lock.
+            Err(std::sync::TryLockError::WouldBlock) => return (0, f64::NAN, false),
+        };
         let st = &mut *guard;
         let mut copied = 0;
         let mut pts = f64::NAN;
@@ -261,7 +320,11 @@ impl AudioQueue {
             if *s != serial {
                 let n = chunk.frames - st.offset;
                 st.frames = st.frames.saturating_sub(n);
-                st.chunks.pop_front();
+                if let Some((old, _)) = st.chunks.pop_front() {
+                    if st.trash_chunks.len() < st.trash_chunks.capacity() {
+                        st.trash_chunks.push(old);
+                    }
+                }
                 st.offset = 0;
                 continue;
             }
@@ -269,8 +332,16 @@ impl AudioQueue {
             let n = (chunk.frames - off).min(frames - copied);
             if pts.is_nan() {
                 pts = chunk.pts + off as f64 / chunk.sample_rate.max(1) as f64;
-                if chunk.sources.is_some() {
-                    st.sources = chunk.sources.clone();
+                if let Some(ref next_src) = chunk.sources {
+                    let same = st.sources.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, next_src));
+                    if !same {
+                        let prev = st.sources.replace(Arc::clone(next_src));
+                        if let Some(old_src) = prev {
+                            if st.trash_sources.len() < st.trash_sources.capacity() {
+                                st.trash_sources.push(old_src);
+                            }
+                        }
+                    }
                 }
             }
             for (ci, dst) in planes.iter().enumerate() {
@@ -290,7 +361,11 @@ impl AudioQueue {
             st.offset += n;
             st.frames = st.frames.saturating_sub(n);
             if done {
-                st.chunks.pop_front();
+                if let Some((old, _)) = st.chunks.pop_front() {
+                    if st.trash_chunks.len() < st.trash_chunks.capacity() {
+                        st.trash_chunks.push(old);
+                    }
+                }
                 st.offset = 0;
             }
         }

@@ -1,6 +1,9 @@
 # Build artifacts
 /target/
 /app/build/
+/crates/ffmpeg/third_party/build/
+/crates/ffmpeg/third_party/install/
+/crates/ffmpeg/third_party/*.tar.xz
 /crates/torrent/third_party/build/
 /crates/torrent/third_party/install/
 /.swiftprobe/
@@ -18,6 +21,4 @@
 # Research scratch and DMG builds
 crates/audiodec/.research/
 crates/torrent/third_party/*.log
-crates/torrent/third_party/build/
-crates/torrent/third_party/install/
 *.dmg
